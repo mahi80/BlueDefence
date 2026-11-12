@@ -115,3 +115,26 @@ def test_no_sink_keeps_the_old_behaviour():
         log = AuditLog(Path(td) / "audit.jsonl")
         log.append(_chain())
         assert log.verify()
+
+
+# ---- pair smoke test (2026-11-12): the dashboard refused "preview" receipts with 400 ----
+def test_preview_receipt_is_shipped_as_an_event_the_dashboard_accepts():
+    sent = []
+
+    def transport(method, url, body, headers, timeout):
+        sent.append((url, body))
+        return {"status": "created"}
+
+    sink = DashboardSink("https://dash.test", "k3y", sync=True, transport=transport)
+    rcpt = {"receipt_id": "rcpt_1", "status": "dry_run", "dry_run": True, "connector": "log",
+            "action_type": "block", "target": "203.0.113.66"}
+    sink.ship_receipt(rcpt, "preview")
+    for ev in ("apply", "rollback", "expired", "renew"):
+        sink.ship_receipt(rcpt, ev)
+    bodies = [b for u, b in sent if u.endswith("/api/soc/receipts")]
+    # acp-dashboard/soc_store.py RECEIPT_EVENTS: anything else is a 400 and the receipt is lost
+    assert all(b["event"] in {"apply", "rollback", "expired", "renew"} for b in bodies)
+    assert bodies[0]["event"] == "apply" and bodies[0]["aegis_event"] == "preview"
+    assert bodies[0]["receipt"]["status"] == "dry_run"          # still says it did not enforce
+    assert [b["event"] for b in bodies[1:]] == ["apply", "rollback", "expired", "renew"]
+    assert all("aegis_event" not in b for b in bodies[1:])
