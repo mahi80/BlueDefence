@@ -29,10 +29,10 @@ kafka = ["confluent-kafka>=2.3"]
 # Posture scans in live mode (AEGIS_POSTURE_LIVE=1). Offline exports need nothing extra.
 posture-aws = ["boto3>=1.34"]
 # Governance runtime — the ACP SDK that governs SOC-AGENTQ-01. Optional: AEGIS runs
-# without it (the acp import degrades to a no-op). Pinned to mahi80/rbi @ b2e9d97.
+# without it (the acp import degrades to a no-op). Pinned to mahi80/rbi @ 696b369.
 # Private; see requirements-governance.txt for how to authenticate the install.
 governance = [
-    "acp-sdk @ git+https://github.com/mahi80/rbi.git@b2e9d97#subdirectory=acp-sdk",
+    "acp-sdk @ git+https://github.com/mahi80/rbi.git@696b369#subdirectory=acp-sdk",
 ]
 # Test, fine-tune and RL extras live in aegis/requirements-*.txt.
 

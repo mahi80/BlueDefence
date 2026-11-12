@@ -274,14 +274,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r aegis/requirements.txt pytest
 
-      - name: Install acp-sdk (governance runtime — pinned to mahi80/rbi@b2e9d97, acp-sdk 0.8.3)
+      - name: Install acp-sdk (governance runtime — pinned to mahi80/rbi@696b369, acp-sdk 0.8.5)
         id: acp_install
         if: ${{ env.GH_READ_TOKEN != '' }}
         # Optional runtime: an expired or under-scoped token must not red the unit-test job, but the
         # governed eval below is gated on this step's outcome so it cannot pretend acp is installed.
         continue-on-error: true
         run: |
-          pip install "acp-sdk @ git+https://x-access-token:${GH_READ_TOKEN}@github.com/mahi80/rbi.git@b2e9d97#subdirectory=acp-sdk"
+          pip install "acp-sdk @ git+https://x-access-token:${GH_READ_TOKEN}@github.com/mahi80/rbi.git@696b369#subdirectory=acp-sdk"
           python -c "import acp; print('acp-sdk', acp.__version__)"
 
       - name: Note — governance runtime skipped (no GH_READ_TOKEN)
