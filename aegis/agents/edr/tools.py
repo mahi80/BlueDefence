@@ -74,6 +74,17 @@ _SHELL_CHILDREN = frozenset({
     "python", "python2", "python3", "perl", "ruby", "lua", "telnet", "id", "uname"})
 
 
+# What an operator types first on a freshly landed web shell: who am I, what can I write, where are the passwords
+# (the AntiFox chain: `icacls`, directory listing, then `web.config` and backups). These are not shells, so the
+# table above missed `w3wp.exe → icacls.exe` and `w3wp.exe → findstr.exe` — the whole credential-harvest step.
+_DISCOVERY_CHILDREN = frozenset({
+    "icacls", "cacls", "takeown", "findstr", "find", "where", "tasklist", "systeminfo", "netstat", "quser",
+    "qwinsta", "query", "reg", "sc", "netsh", "arp", "route", "dsquery", "csvde", "ldifde", "aspnet_regiis",
+    "appcmd", "cmdkey", "vaultcmd", "klist", "getent", "ss", "ps", "env", "printenv", "cat", "grep", "ls", "awk"})
+# also run by ordinary applications (a health page that prints the host name): medium under a server process
+_COMMON_DISCOVERY_CHILDREN = frozenset({"hostname", "ipconfig", "ifconfig", "ping", "nslookup", "tracert", "ver"})
+
+
 def _stem(name: str) -> str:
     n = _base(name)
     for ext in (".exe", ".com", ".bat", ".cmd", ".bin"):
@@ -87,7 +98,14 @@ def _stem(name: str) -> str:
 def suspicious_spawn(parent: str, child: str) -> str:
     """'high' (server / document process → shell or LOLBin), 'medium' (an app runtime → shell), or ''."""
     p, c = _stem(parent), _stem(child)
-    if not p or not c or c not in _SHELL_CHILDREN:
+    if not p or not c:
+        return ""
+    if c not in _SHELL_CHILDREN:
+        # host discovery from a web / database worker: hands on a web shell, not an application doing its job
+        if p in _SERVER_PARENTS and c in _DISCOVERY_CHILDREN:
+            return "high"
+        if p in _SERVER_PARENTS and c in _COMMON_DISCOVERY_CHILDREN:
+            return "medium"
         return ""
     if p in _SERVER_PARENTS or p in _DOCUMENT_PARENTS:
         return "high"
@@ -121,6 +139,63 @@ def parent_process_tree(parent: str | None, child: str | None, cmdline: str | No
         },
         weight=weight,
     )
+
+
+# ---- Credential harvesting from configuration files ---------------------
+
+# Files that hold connection strings, API keys and cloud identities on an application server.
+_SECRET_FILE_RX = re.compile(
+    r"(?:web|app|machine|applicationhost|connectionstrings|appsettings(?:\.[\w-]{1,32})?)\.(?:config|json)\b"
+    r"|\.aws[\\/]credentials\b|[\\/]\.env\b|\bunattend\.xml\b|\bwp-config\.php\b|\bid_(?:rsa|ed25519|ecdsa)\b"
+    r"|\.(?:config|json|xml|ya?ml|ini|properties)\.(?:bak|old|orig|save|backup|copy)\b"
+    r"|\bntds\.dit\b|config[\\/](?:sam|system|security)\b",
+    re.IGNORECASE)
+# a hunt for secrets by content, whatever the file: `findstr /si password *.config`, `Select-String -Pattern AKIA`
+_HUNT_TOOL = r"(?:findstr|select-string|\bsls\b|grep|\bfind\b)[^|&;]{0,200}?"
+_SECRET_HUNT_RX = re.compile(_HUNT_TOOL + r"(?:passw|pwd=|connectionstring|aws_secret|aws_access|akia)", re.IGNORECASE)
+# words that also turn up in ordinary log searches: they only count from a server process
+_WEAK_HUNT_RX = re.compile(_HUNT_TOOL + r"(?:api[_-]?key|secret|credential|token)", re.IGNORECASE)
+_CONFIG_GLOB_RX = re.compile(r"\*\.(?:config|xml|json|ini|ya?ml|bak|old|env|properties|txt|cs|php|py)\b", re.IGNORECASE)
+# reading or copying it out, as opposed to a deployment tool writing it
+_READER_RX = re.compile(
+    r"(?:^|[\s\"'(;&|])(?:type|more|cat|gc|get-content|copy|copy-item|cp|xcopy|robocopy|findstr|select-string|sls|"
+    r"grep|certutil|compress-archive|tar|7z|rar|zip|base64|\[io\.file\]::read\w*|\[system\.io\.file\]::read\w*)"
+    r"(?=[\s\"'(]|$)", re.IGNORECASE)
+_CONFIG_DECRYPT_RX = re.compile(r"aspnet_regiis(?:\.exe)?\b[^|&;]{0,120}?\s[-/]pd[fa]?\b", re.IGNORECASE)
+_CMD_CAP = 4096
+
+
+def secret_file_access(parent: str | None, child: str | None, cmdline: str | None) -> ToolResult:
+    """Reading credential-bearing configuration from a command line (T1552.001): the step between a web shell
+    and stolen cloud keys. High when the reader descends from a server / shell-under-server process, when the
+    command hunts for secrets by content, or when protected config sections are decrypted; medium for any
+    other shell that reads such a file (an administrator does that too)."""
+    cmd = (cmdline or "")[:_CMD_CAP]
+    if not cmd:
+        return ToolResult(name="secret_file_access", data={"verdict": "no_data"}, weight="low")
+    m = _SECRET_FILE_RX.search(cmd)
+    hunt = bool(_SECRET_HUNT_RX.search(cmd))
+    weak_hunt = bool(_WEAK_HUNT_RX.search(cmd))
+    across_configs = bool(_CONFIG_GLOB_RX.search(cmd))
+    decrypt = bool(_CONFIG_DECRYPT_RX.search(cmd))
+    reader = bool(_READER_RX.search(cmd)) or _stem(child or "") in ("findstr", "more", "certutil", "robocopy", "xcopy")
+    p = _stem(parent or "")
+    from_server = p in _SERVER_PARENTS
+    data = {"secret_file": m.group(0)[:80] if m else None, "reads_it": reader, "hunts_by_content": hunt or weak_hunt,
+            "decrypts_config": decrypt, "from_server_process": from_server, "parent": parent, "child": child}
+
+    def _r(weight: str) -> ToolResult:
+        return ToolResult(name="secret_file_access", data=data, weight=weight)
+
+    if decrypt:
+        return _r("high")
+    if from_server and (hunt or weak_hunt or (m and reader)):
+        return _r("high")
+    if hunt and (across_configs or m):
+        return _r("high")
+    if (m and reader) or hunt:
+        return _r("medium")
+    return _r("low")
 
 
 # ---- Lateral movement check -------------------------------------------
@@ -537,6 +612,8 @@ def run_all_tools(alert: dict) -> list[ToolResult]:
     hc = alert.get("host_class")  # per-host-class baseline / allowlist; None -> safe default
     return [
         isolated(lambda: parent_process_tree(alert.get("parent_process"), alert.get("child_process"), alert.get("cmdline")), "parent_process_tree", ToolResult),
+        isolated(lambda: secret_file_access(alert.get("parent_process"), alert.get("child_process"), alert.get("cmdline")),
+                 "secret_file_access", ToolResult),
         isolated(lambda: lateral_movement_check(
             alert.get("src_zone"),
             alert.get("dst_zone"),

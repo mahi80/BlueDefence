@@ -46,6 +46,19 @@ def _summarize(r: tools.ToolResult) -> str:
     if r.name == "firewall_audit":
         return (f"action={r.data.get('action')} "
                 f"weakens_posture={r.data.get('weakens_posture')}")
+    if r.name == "enumeration_burst":
+        return (f"readonly_calls={r.data.get('readonly_calls')} services={r.data.get('distinct_services')} "
+                f"denied={r.data.get('denied')} burst={r.data.get('burst_pattern')}")
+    if r.name == "credential_source":
+        return f"source_ip={r.data.get('source_ip')} instance_role={r.data.get('instance_role')} reason={r.data.get('reason')}"
+    if r.name == "secrets_access":
+        return (f"distinct_secrets={r.data.get('distinct_secrets')} "
+                f"after_enumeration={r.data.get('after_enumeration')}")
+    if r.name == "s3_data_access":
+        return (f"reads={r.data.get('object_reads')} deletes={r.data.get('deletes')} "
+                f"copies_out={r.data.get('copies_to_other_account')} reason={r.data.get('reason')}")
+    if r.name == "canary_credential":
+        return f"canary_hit={r.data.get('canary_hit')}"
     return "tool_result"
 
 
@@ -71,7 +84,7 @@ class CloudControlPlaneAgent:
             ))
         chain.reasoning.append(ReasoningStep(
             step=1,
-            action="Ran cloud-control-plane toolkit (iam, resource_policy, network, kms, logging, firewall_audit)",
+            action="Ran cloud-control-plane toolkit (iam, resource_policy, network, kms, logging, firewall_audit, activity over time)",
             observation=f"{len(results)} tool results",
         ))
 

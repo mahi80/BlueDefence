@@ -884,6 +884,34 @@ def _ingress_rules(params: dict) -> list[tuple[str, int, int]]:
     return out
 
 
+# ---- Behaviour over time (enumeration burst, stolen credentials, secret / S3 harvesting) --------
+
+def activity_checks(event: dict | None, alert: dict | None = None) -> list[ToolResult]:
+    """Five results from ONE observation of the event (see ``activity.py``): what this identity did in the
+    last half hour, where its credentials are being used from, and whether it presented a decoy key."""
+    from . import activity as act
+    names = ("enumeration_burst", "credential_source", "secrets_access", "s3_data_access", "canary_credential")
+    if not isinstance(event, dict) or not event:
+        return [ToolResult(name=n, data={"verdict": "no_event"}, weight="low") for n in names]
+    v = act.view(event, alert)
+    snap = act.shared_tracker().observe(v)
+    enum_w, enum_d = act.enumeration_score(v, snap)
+    cred_w, cred_d = act.credential_source_score(v, snap)
+    sec_w, sec_d = act.secrets_score(v, snap)
+    s3_w, s3_d = act.s3_score(v, snap, corroborated=cred_w == "high")
+    can_w, can_d = act.canary_score(v)
+    return [ToolResult(name=n, data=d, weight=w) for n, w, d in (
+        (names[0], enum_w, enum_d), (names[1], cred_w, cred_d), (names[2], sec_w, sec_d),
+        (names[3], s3_w, s3_d), (names[4], can_w, can_d))]
+
+
+def _activity_safe(event: dict, alert: dict) -> list[ToolResult]:
+    try:
+        return activity_checks(event, alert)
+    except Exception as e:  # noqa: BLE001 — a detector failure never drops the investigation
+        return [ToolResult(name="cloud_activity", data={"error": f"{type(e).__name__}: {str(e)[:160]}"}, weight="low")]
+
+
 def run_all_tools(alert: dict) -> list[ToolResult]:
     event = alert.get("event") or alert
     return [
@@ -896,4 +924,5 @@ def run_all_tools(alert: dict) -> list[ToolResult]:
         isolated(lambda: k8s_audit_check(event), "k8s_audit_check", ToolResult),
         isolated(lambda: resource_burst_check(event), "resource_burst_check", ToolResult),
         isolated(lambda: hsm_audit_check(event), "hsm_audit_check", ToolResult),
+        *_activity_safe(event if isinstance(event, dict) else {}, alert),
     ]
