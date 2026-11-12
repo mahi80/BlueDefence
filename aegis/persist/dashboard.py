@@ -59,6 +59,9 @@ def sink_from_env(**overrides: Any) -> Optional["DashboardSink"]:
     return DashboardSink(dashboard_url=url, **overrides)
 
 
+#: receipt events the ACP dashboard's /api/soc/receipts accepts (acp-dashboard/soc_store.py RECEIPT_EVENTS)
+_DASHBOARD_RECEIPT_EVENTS = frozenset({"apply", "rollback", "expired", "renew"})
+
 class DashboardSink:
     def __init__(
         self,
@@ -132,9 +135,16 @@ class DashboardSink:
     def ship_receipt(self, receipt: Any, event: str = "apply") -> Optional[dict]:
         """Queue (or send, when sync) one enforcement receipt event (roadmap 1.5)."""
         r = receipt.to_dict() if hasattr(receipt, "to_dict") else (asdict(receipt) if is_dataclass(receipt) else dict(receipt))
+        # The dashboard's receipt store accepts apply / rollback / expired / renew. A "preview" (the auto-block and
+        # breaker shadow scoring: what WOULD have been enforced) was sent under its own name and refused with 400,
+        # so the shadow comparison on the dashboard never saw a single preview. It is an apply that did not
+        # enforce — the receipt's status (dry_run) already says so — so ship it as one and keep the name alongside.
+        ev = str(event)
+        wire_event = ev if ev in _DASHBOARD_RECEIPT_EVENTS else "apply"
         body = {
             "receipt": r,
-            "event": str(event),
+            "event": wire_event,
+            **({"aegis_event": ev} if wire_event != ev else {}),
             "agent_name": self.agent_name,
             "agent_code": self.agent_code,
             "bu": self.bu,
