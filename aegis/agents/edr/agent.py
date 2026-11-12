@@ -46,6 +46,9 @@ def _summarize(r: tools.ToolResult) -> str:
         return f"regular={r.data.get('regular')} interval={r.data.get('mean_interval_s')}s hits={r.data.get('hits')}"
     if r.name == "tcc_grant":
         return f"service={r.data.get('service')} trusted={r.data.get('trusted')}"
+    if r.name == "secret_file_access":
+        return (f"secret_file={r.data.get('secret_file')} hunts={r.data.get('hunts_by_content')} "
+                f"from_server={r.data.get('from_server_process')}")
     if r.name == "ssh_key_added":
         return f"known={r.data.get('known')} uid={r.data.get('uid')}"
     return "tool_result"

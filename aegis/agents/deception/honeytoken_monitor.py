@@ -55,6 +55,11 @@ def registry_with_stacks(stacks: list[str] | None = None, base: list[Honeytoken]
     out = list(base if base is not None else _DEFAULT_REGISTRY)
     stacks = stacks if stacks is not None else [s for s in os.environ.get("AEGIS_STACKS", "").split(",") if s.strip()]
     seen = {t.value for t in out}
+    # decoy cloud keys planted where an intruder harvests them (web.config, a backup, .aws/credentials)
+    for i, k in enumerate(x.strip() for x in os.environ.get("AEGIS_CANARY_AWS_KEYS", "").split(",")):
+        if len(k) >= 8 and k not in seen and i < 64:
+            seen.add(k); out.append(Honeytoken(f"ht_aws_{i:02d}", "api_key", k,
+                                               "Decoy cloud access key (AEGIS_CANARY_AWS_KEYS); use = compromise."))
     for s in stacks:
         for t in canaries_for(s.strip()):
             if t.value not in seen:
@@ -81,6 +86,14 @@ def _values(alert: dict):
         v = alert.get(f)
         if v not in (None, ""):
             yield str(v)[:_FIELD_CAP]
+    # cloud audit events: the decoy is the access key (or user) the CALLER presented, nested under userIdentity
+    for ev in (alert, alert.get("event")):
+        ui = ev.get("userIdentity") if isinstance(ev, dict) else None
+        if isinstance(ui, dict):
+            for f in ("accessKeyId", "userName", "arn", "principalId"):
+                v = ui.get(f)
+                if v not in (None, ""):
+                    yield str(v)[:_FIELD_CAP]
     for hf in _HEADER_FIELDS:
         hv = alert.get(hf)
         if isinstance(hv, dict):
