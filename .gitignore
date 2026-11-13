@@ -38,3 +38,6 @@ npm-debug.log*
 
 # licence signing keys: the public half ships (aegis/keys/*.pub.json); a private key is never committed
 *.key.json
+
+# graphify code graph (rebuilt locally, never committed)
+graphify-out/
