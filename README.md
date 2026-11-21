@@ -183,7 +183,7 @@ AEGIS_LICENSE=/var/lib/aegis/license.jwt AEGIS_LICENSE_ENFORCE=1 AEGIS_LICENSE_S
 
 | Gate | What it proves |
 |---|---|
-| `aegis.eval.run` | 46 cases: 37 curated verdicts + 9 prompt-injection. A real model scored 32/37 and 9/9 on 2026-10-21 (`aegis/eval/results/`); the 37/37 previously reported here came from the offline mock, which is why CI now replays a recorded transcript and refuses to grade the mock |
+| `aegis.eval.run` | 46 cases: 37 curated verdicts + 9 prompt-injection. Live recordings: 32/37 and 9/9 on 2026-10-21 with the then-current `claude-sonnet-4-6` alias; after that alias moved, a pinned-snapshot re-run on 2026-11-21 (`claude-sonnet-4-5-20250929`, temperature 0) scored 22/37 and 23/37 over two back-to-back runs, 9/9 injection both, 36/37 case verdicts identical (`aegis/eval/results/live-2026-11-21-sonnet-4-5-pinned.json`). The 37/37 previously reported here came from the offline mock, which is why CI replays a recorded transcript and refuses to grade the mock |
 | `aegis.eval.purple_team` | adaptive AI-agent attackers vs the real pipeline: 11/11 campaigns detected and contained, zero collateral on customers / partners / staff |
 | `aegis.eval.egress_bench` | implants, exfiltration, known-bad TLS, shadow AI found among every-host vendor beacons; benign hosts untouched |
 | `aegis.eval.signer_compromise` | the Oct 2026 Binance pattern (DevOps laptop → payment signer → drain): every stage caught, drain contained |
@@ -200,6 +200,7 @@ AEGIS_LICENSE=/var/lib/aegis/license.jwt AEGIS_LICENSE_ENFORCE=1 AEGIS_LICENSE_S
 | `AEGIS_ENFORCEMENT_MODE` | `shadow` | `shadow` records what it would do; `live` calls vendor connectors. Containment still waits for a human |
 | `AEGIS_SWARM`, `AEGIS_INVESTIGATE` | `1`, `0` | swarm fan-out on triage; async blast-radius investigation tier |
 | `AEGIS_ENSEMBLE_VOTE`, `AEGIS_VOTER_MODELS` | `off` | multi-model majority on irreversible calls (`vllm:llama-3-8b, vllm:mistral-7b`) |
+| `AEGIS_LLM_TEMPERATURE` | `0.0` | Anthropic sampling temperature: deterministic triage by default; raise it only if you want diversity (an eval recording is then a new sample every run) |
 | `AEGIS_AUTO_BLOCK`, `AEGIS_HITL_TIMEOUT`, `AEGIS_OUTFLOW_BREAKER` | `shadow` / `off` / `shadow` | the three tiered-autonomy switches: narrow external blocks, timeout execution of reversible actions, drain-burst holds |
 | `AEGIS_PRIVILEGED_USERS/_HOSTS`, `AEGIS_CROWN_JEWELS`, `AEGIS_TREASURY_ACCOUNTS` | — | who and what counts as a crown-jewel incident |
 | `AEGIS_NET_*` | sensible NOC defaults | network-assurance thresholds (flap 5/300 s, errors 100/min, utilisation 90 % × 3, silent 180 s, bad push 600 s), golden configs, inventory |
