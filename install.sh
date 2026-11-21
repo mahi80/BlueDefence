@@ -124,9 +124,10 @@ say "code"
 git config --global --add safe.directory "$PREFIX/app" >/dev/null 2>&1 || true     # the tree is owned by the aegis user after install
 PREV_SHA=""
 if [[ -d "$PREFIX/app/.git" ]]; then
-  PREV_SHA=$(git -C "$PREFIX/app" rev-parse HEAD 2>/dev/null || true)       # the release to roll back to if this one fails its health check
+  PREV_SHA=$(git -C "$PREFIX/app" rev-parse HEAD 2>/dev/null || true)       # the release to roll back to if this one fails its health check; re-fetched below so a depth-1 fetch + gc cannot strand it
   if ! { git -C "$PREFIX/app" remote set-url origin "$REPO_URL" \
       && git -C "$PREFIX/app" fetch -q --depth 1 origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" \
+      && { [[ -z "$PREV_SHA" ]] || git -C "$PREFIX/app" fetch -q origin "$PREV_SHA" 2>/dev/null || true; } \
       && git -C "$PREFIX/app" checkout -q -B "$BRANCH" "origin/$BRANCH"; }; then
     die "could not update $PREFIX/app to $BRANCH"
   fi

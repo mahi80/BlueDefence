@@ -381,9 +381,14 @@ incidents, evidence and HITL cards from the host's own push receiver (`AEGIS_API
 `/api/soc/proposals` from `audit.jsonl` and the HITL directory. An analyst's approve/reject goes through
 the console's server-side route (session checked, role must be `admin`/`cio`/`ciso`/`bu_head`) to
 `POST /api/approvals/{id}/approve|reject` on the host, which appends to `decisions.jsonl` — the file the
-service executes from on its next cycle — with `decided_by` recorded. Sign-in: `AEGIS_AUTH_MODE=local`
-(named accounts, scrypt) for pilots, `oidc` (Entra ID / SAML-federated, group → role map) for production;
-see `soc-console/README.md`. `deploy/aws-pilot/` shows the whole wiring under systemd + nginx. The
+service executes from on its next cycle — with `decided_by` recorded. **Trust boundary:** the host records
+the `role:user` the console's server-side route asserts in `X-AEGIS-User`; it does not re-authenticate the
+analyst. Whoever holds `AEGIS_CONSOLE_TOKEN` can decide as any name and role, so that token is the identity
+authority: keep it only on the console host (never in browser code or the LB config), and treat the
+two-person rule as enforced between honest holders of it. Sign-in: `AEGIS_AUTH_MODE=local`
+(named accounts, scrypt) for pilots, `oidc` (Entra ID / SAML-federated, group → role map) for production —
+the OIDC callback answers 501 until the verified JWKS flow is completed at deployment, so SSO is wired, not
+merely configured; see `soc-console/README.md`. `deploy/aws-pilot/` shows the whole wiring under systemd + nginx. The
 **`external`** edition has no console; approvals are ServiceNow or the file queue.
 
 ### 4g. Agent Q — ask the detection (`soc` / `full`)

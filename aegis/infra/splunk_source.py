@@ -47,6 +47,7 @@ class SplunkConfig:
     username: Optional[str] = None
     password: Optional[str] = None
     verify_tls: bool = True
+    ca_file: Optional[str] = None       # trust this CA bundle instead of turning verification off (bank internal PKI)
     request_timeout_s: float = 30.0
     max_retries: int = 5
     initial_backoff_s: float = 1.0
@@ -60,6 +61,7 @@ class SplunkConfig:
             username=os.environ.get("SPLUNK_USERNAME"),
             password=os.environ.get("SPLUNK_PASSWORD"),
             verify_tls=os.environ.get("SPLUNK_VERIFY_TLS", "true").lower() != "false",
+            ca_file=os.environ.get("SPLUNK_CA_FILE") or None,
         )
 
 
@@ -78,8 +80,8 @@ class SplunkConsumer:
     def __init__(self, config: Optional[SplunkConfig] = None):
         self._cfg = config or SplunkConfig.from_env()
         self._state = _State()
-        self._ssl_ctx = ssl.create_default_context()
-        if not self._cfg.verify_tls:
+        self._ssl_ctx = ssl.create_default_context(cafile=self._cfg.ca_file) if self._cfg.ca_file else ssl.create_default_context()
+        if not self._cfg.verify_tls and not self._cfg.ca_file:
             self._ssl_ctx.check_hostname = False
             self._ssl_ctx.verify_mode = ssl.CERT_NONE
 

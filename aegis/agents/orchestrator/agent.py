@@ -303,107 +303,106 @@ class SOCOrchestrator:
     def _route(self, alert: dict, sp: Any) -> EvidenceChain:
         """Fast paths first (deterministic builders), then the LLM-backed inner pipeline."""
         from ..shared import observability as obs
-        if True:
-            # Fast-path: honeytoken bypass.
-            if self._honeytoken.alert_touches_decoy(alert):
-                chain = self._honeytoken.build_chain(alert)
-                obs.record_alert_processed("deception")
-                obs.record_verdict(chain.verdict, "deception")
-                sp.attributes["specialist"] = "deception"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: ACP control-plane facts (Q37 block, pause, CRITICAL rogue) — no LLM verdict needed.
-            elif is_control_plane_fact(alert):
-                chain = control_plane_chain(alert)
-                obs.record_alert_processed("control_plane")
-                obs.record_verdict(chain.verdict, "control_plane")
-                sp.attributes["specialist"] = "control_plane"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: one network root cause from the assurance detector (link down with its downstream
-            # folded in, flap, adjacency loss, bad config push, drift, errors, congestion, silent device).
-            elif is_network_fault(alert):
-                chain = network_fault_chain(alert)
-                obs.record_alert_processed("netops")
-                obs.record_verdict(chain.verdict, "netops")
-                sp.attributes["specialist"] = "netops"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: an engineer with production reach, or a crown jewel they can touch (DevOps laptop
-            # compromise, interactive access to the payment signer, a signer policy change).
-            elif is_privileged_event(alert):
-                chain = privileged_chain(alert)
-                obs.record_alert_processed("privileged")
-                obs.record_verdict(chain.verdict, "privileged")
-                sp.attributes["specialist"] = "privileged"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: a high-value transfer to a new beneficiary, and the burst that is a drain.
-            elif is_treasury_outflow(alert):
-                chain = treasury_outflow_chain(alert)
-                obs.record_alert_processed("treasury")
-                obs.record_verdict(chain.verdict, "treasury")
-                sp.attributes["specialist"] = "treasury"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: a client that retries at machine speed after every stop (campaign context).
-            elif is_adaptive_attacker(alert):
-                chain = adaptive_attacker_chain(alert)
-                obs.record_alert_processed("adaptive_attacker")
-                obs.record_verdict(chain.verdict, "adaptive_attacker")
-                sp.attributes["specialist"] = "adaptive_attacker"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: one client mutating against a single endpoint, low and slow (campaign context).
-            elif is_low_and_slow(alert):
-                chain = low_and_slow_chain(alert)
-                obs.record_alert_processed("low_and_slow")
-                obs.record_verdict(chain.verdict, "low_and_slow")
-                sp.attributes["specialist"] = "low_and_slow"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: an object-walk (BOLA) alert from the API-gateway detector.
-            elif is_object_walk(alert):
-                chain = object_walk_chain(alert)
-                obs.record_alert_processed("object_walk")
-                obs.record_verdict(chain.verdict, "object_walk")
-                sp.attributes["specialist"] = "object_walk"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: a web-proxy record of an "uncensored" / abliterated model pulled from Hugging Face.
-            elif is_dealigned_model_pull(alert):
-                chain = model_pull_chain(alert)
-                obs.record_alert_processed("model_pull")
-                obs.record_verdict(chain.verdict, "model_pull")
-                sp.attributes["specialist"] = "model_pull"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: an egress finding from the network sensor (beacon, exfiltration, known-bad TLS, shadow AI).
-            elif is_egress_finding(alert):
-                chain = egress_chain(alert)
-                obs.record_alert_processed("egress")
-                obs.record_verdict(chain.verdict, "egress")
-                sp.attributes["specialist"] = "egress"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: hostile ICMP during a PXE network boot (CVE-2026-97631 firmware vector).
-            elif is_pxe_firmware_finding(alert):
-                chain = pxe_firmware_chain(alert)
-                obs.record_alert_processed("pxe_firmware")
-                obs.record_verdict(chain.verdict, "pxe_firmware")
-                sp.attributes["specialist"] = "pxe_firmware"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: one client submitting an auth form at machine rate (credential stuffing).
-            elif is_auth_burst(alert):
-                chain = auth_burst_chain(alert)
-                obs.record_alert_processed("auth_burst")
-                obs.record_verdict(chain.verdict, "auth_burst")
-                sp.attributes["specialist"] = "auth_burst"
-                sp.attributes["verdict"] = chain.verdict
-            # Fast-path: automation claiming to be a browser its TLS handshake cannot be, attacking or logging in.
-            elif is_spoofed_client(alert):
-                chain = spoofed_client_chain(alert)
-                obs.record_alert_processed("spoofed_client")
-                obs.record_verdict(chain.verdict, "spoofed_client")
-                sp.attributes["specialist"] = "spoofed_client"
-                sp.attributes["verdict"] = chain.verdict
-            else:
-                return self._handle_inner(alert, sp)
-            # A deterministic builder decided this, with no model in the loop, so there is no vote to take.
-            # Autonomy and the outflow breaker require `vote_concur is True` OR this marker (review round 3 G1-15:
-            # a missing vote used to count as consent for any chain).
-            chain.metadata["deterministic"] = True
-            return chain
+        # Fast-path: honeytoken bypass.
+        if self._honeytoken.alert_touches_decoy(alert):
+            chain = self._honeytoken.build_chain(alert)
+            obs.record_alert_processed("deception")
+            obs.record_verdict(chain.verdict, "deception")
+            sp.attributes["specialist"] = "deception"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: ACP control-plane facts (Q37 block, pause, CRITICAL rogue) — no LLM verdict needed.
+        elif is_control_plane_fact(alert):
+            chain = control_plane_chain(alert)
+            obs.record_alert_processed("control_plane")
+            obs.record_verdict(chain.verdict, "control_plane")
+            sp.attributes["specialist"] = "control_plane"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: one network root cause from the assurance detector (link down with its downstream
+        # folded in, flap, adjacency loss, bad config push, drift, errors, congestion, silent device).
+        elif is_network_fault(alert):
+            chain = network_fault_chain(alert)
+            obs.record_alert_processed("netops")
+            obs.record_verdict(chain.verdict, "netops")
+            sp.attributes["specialist"] = "netops"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: an engineer with production reach, or a crown jewel they can touch (DevOps laptop
+        # compromise, interactive access to the payment signer, a signer policy change).
+        elif is_privileged_event(alert):
+            chain = privileged_chain(alert)
+            obs.record_alert_processed("privileged")
+            obs.record_verdict(chain.verdict, "privileged")
+            sp.attributes["specialist"] = "privileged"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: a high-value transfer to a new beneficiary, and the burst that is a drain.
+        elif is_treasury_outflow(alert):
+            chain = treasury_outflow_chain(alert)
+            obs.record_alert_processed("treasury")
+            obs.record_verdict(chain.verdict, "treasury")
+            sp.attributes["specialist"] = "treasury"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: a client that retries at machine speed after every stop (campaign context).
+        elif is_adaptive_attacker(alert):
+            chain = adaptive_attacker_chain(alert)
+            obs.record_alert_processed("adaptive_attacker")
+            obs.record_verdict(chain.verdict, "adaptive_attacker")
+            sp.attributes["specialist"] = "adaptive_attacker"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: one client mutating against a single endpoint, low and slow (campaign context).
+        elif is_low_and_slow(alert):
+            chain = low_and_slow_chain(alert)
+            obs.record_alert_processed("low_and_slow")
+            obs.record_verdict(chain.verdict, "low_and_slow")
+            sp.attributes["specialist"] = "low_and_slow"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: an object-walk (BOLA) alert from the API-gateway detector.
+        elif is_object_walk(alert):
+            chain = object_walk_chain(alert)
+            obs.record_alert_processed("object_walk")
+            obs.record_verdict(chain.verdict, "object_walk")
+            sp.attributes["specialist"] = "object_walk"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: a web-proxy record of an "uncensored" / abliterated model pulled from Hugging Face.
+        elif is_dealigned_model_pull(alert):
+            chain = model_pull_chain(alert)
+            obs.record_alert_processed("model_pull")
+            obs.record_verdict(chain.verdict, "model_pull")
+            sp.attributes["specialist"] = "model_pull"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: an egress finding from the network sensor (beacon, exfiltration, known-bad TLS, shadow AI).
+        elif is_egress_finding(alert):
+            chain = egress_chain(alert)
+            obs.record_alert_processed("egress")
+            obs.record_verdict(chain.verdict, "egress")
+            sp.attributes["specialist"] = "egress"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: hostile ICMP during a PXE network boot (CVE-2026-97631 firmware vector).
+        elif is_pxe_firmware_finding(alert):
+            chain = pxe_firmware_chain(alert)
+            obs.record_alert_processed("pxe_firmware")
+            obs.record_verdict(chain.verdict, "pxe_firmware")
+            sp.attributes["specialist"] = "pxe_firmware"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: one client submitting an auth form at machine rate (credential stuffing).
+        elif is_auth_burst(alert):
+            chain = auth_burst_chain(alert)
+            obs.record_alert_processed("auth_burst")
+            obs.record_verdict(chain.verdict, "auth_burst")
+            sp.attributes["specialist"] = "auth_burst"
+            sp.attributes["verdict"] = chain.verdict
+        # Fast-path: automation claiming to be a browser its TLS handshake cannot be, attacking or logging in.
+        elif is_spoofed_client(alert):
+            chain = spoofed_client_chain(alert)
+            obs.record_alert_processed("spoofed_client")
+            obs.record_verdict(chain.verdict, "spoofed_client")
+            sp.attributes["specialist"] = "spoofed_client"
+            sp.attributes["verdict"] = chain.verdict
+        else:
+            return self._handle_inner(alert, sp)
+        # A deterministic builder decided this, with no model in the loop, so there is no vote to take.
+        # Autonomy and the outflow breaker require `vote_concur is True` OR this marker (review round 3 G1-15:
+        # a missing vote used to count as consent for any chain).
+        chain.metadata["deterministic"] = True
+        return chain
 
     def _degraded_chain(self, alert: dict, exc: Exception) -> EvidenceChain:
         """When the brain cannot run (LLM outage, specialist crash) the alert still reaches a
