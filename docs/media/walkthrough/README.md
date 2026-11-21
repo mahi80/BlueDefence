@@ -1,6 +1,7 @@
 # BlueDefence · AEGIS — walkthrough video
 
 `BlueDefence-AEGIS-walkthrough.mp4` — 1920×1080, 7m24s, narrated throughout.
+`BlueDefence-AEGIS-walkthrough-720p.mp4` — 1280×720 copy (9.1 MB); this is the one embedded in the main README. GitHub will not render files this large in the web view, and video attachments are capped at 10 MB on a free plan, so the 36 MB original is download-only.
 
 | Section | Time | Content |
 |---|---|---|
