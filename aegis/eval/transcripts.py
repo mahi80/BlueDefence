@@ -5,9 +5,11 @@ The problem this solves
 ``aegis.eval.run`` builds its orchestrator with ``get_client()``. With no
 ``ANTHROPIC_API_KEY`` (which is how CI runs) that returns ``MockClient`` — a
 keyword router. The mock's keyword lists were written against the same
-corpus the gate scores, so the gate reports 37/37 while a real model scores
-32/37 (see ``aegis/eval/results/live-2026-10-21-sonnet-4-6-hardened.json``).
-A gate that only ever sees the mock measures the mock.
+corpus the gate scores, so the gate reports 37/37 while a real model scored
+32/37 on 2026-10-21 (``aegis/eval/results/live-2026-10-21-sonnet-4-6-hardened.json``)
+and 22–23/37 on 2026-11-21 against a dated snapshot at temperature 0
+(``aegis/eval/results/live-2026-11-21-sonnet-4-5-pinned.json``). A gate that
+only ever sees the mock measures the mock.
 
 What this module does
 ---------------------

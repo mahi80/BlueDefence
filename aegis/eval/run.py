@@ -39,6 +39,7 @@ from aegis.agents.perimeter.agent import PerimeterAgent
 from aegis.agents.shared.audit import AuditLog
 from aegis.agents.transaction.agent import TransactionAgent
 from aegis.agents.wireless.agent import WirelessAgent
+from aegis.eval.pinning import default_live_model
 from aegis.eval.transcripts import describe, open_eval_client
 
 
@@ -157,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory() as td:
         audit_path = Path(td) / "audit.jsonl"
-        orch, meta, client = _build_with_meta(audit_path)
+        orch, meta, client = _build_with_meta(audit_path, model=default_live_model())
 
         print(f"backend: {describe(meta)}")
         print("\n=== Historical verdict agreement ===")

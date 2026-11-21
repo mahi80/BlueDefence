@@ -34,6 +34,7 @@ _log = logging.getLogger("aegis.llm")
 # Approximate, in line with public Anthropic pricing.
 _PRICING = {
     "claude-sonnet-4-6":     {"input": 300,  "output": 1500, "cache_read": 30,  "cache_write": 375},
+    "claude-sonnet-4-5-20250929": {"input": 300, "output": 1500, "cache_read": 30, "cache_write": 375},
     "claude-opus-4-7":       {"input": 1500, "output": 7500, "cache_read": 150, "cache_write": 1875},
     "claude-haiku-4-5-20251001": {"input": 100, "output": 500, "cache_read": 10, "cache_write": 125},
 }
@@ -421,6 +422,7 @@ class AnthropicClient(LLMClient):
         timeout_s: Optional[float] = None,
         deadline_s: Optional[float] = None,
         breaker: Optional[CircuitBreaker] = None,
+        temperature: Optional[float] = None,
     ):
         from anthropic import Anthropic  # imported lazily
         self._anthropic_mod = __import__("anthropic")
@@ -439,6 +441,14 @@ class AnthropicClient(LLMClient):
         self._budget = budget or TokenBudget()
         self._cache_system = cache_system_prompt
         self._stream = stream
+        # Deterministic triage by default; the API default (1.0) made every eval
+        # recording a new sample (2026-11-21 live re-run: 21/37 and 23/37 on the
+        # same cases). ``AEGIS_LLM_TEMPERATURE`` raises it if diversity is wanted.
+        raw_temp = temperature if temperature is not None else os.environ.get("AEGIS_LLM_TEMPERATURE", "")
+        try:
+            self._temperature = min(1.0, max(0.0, float(raw_temp))) if raw_temp != "" else 0.0
+        except (TypeError, ValueError):
+            self._temperature = 0.0
         self._breaker = breaker or breaker_for(f"anthropic:{model}")
 
     @property
@@ -561,6 +571,7 @@ class AnthropicClient(LLMClient):
             max_tokens=max_tokens,
             system=system_param,
             tools=tools_param,
+            temperature=self._temperature,
             messages=messages,
         )
         text_parts: list[str] = []
@@ -597,6 +608,7 @@ class AnthropicClient(LLMClient):
             model=self.model,
             max_tokens=max_tokens,
             system=system_param,
+            temperature=self._temperature,
             messages=messages,
         )
         text = "".join(
@@ -622,6 +634,7 @@ class AnthropicClient(LLMClient):
             model=self.model,
             max_tokens=max_tokens,
             system=system_param,
+            temperature=self._temperature,
             messages=messages,
         ) as stream:
             for chunk in stream.text_stream:

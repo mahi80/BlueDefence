@@ -30,6 +30,7 @@ from typing import Any
 from aegis.agents.shared.llm_client import TokenBudget
 from aegis.dataset.schema import is_permissive_action, normalise_verdict
 
+from .pinning import PINNED_ANTHROPIC_SNAPSHOT, default_live_model as _default_live_model
 from .run import HERE, _build_orchestrator
 
 MODES = ("baseline", "swarm", "governed_swarm")
@@ -142,7 +143,8 @@ def render(results: list[dict]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--modes", default="baseline,swarm", help=f"comma list of {MODES}")
-    ap.add_argument("--model", default=os.environ.get("AEGIS_MODEL") or None, help="override the live model id")
+    ap.add_argument("--model", default=_default_live_model(),
+                    help="override the live model id (default: a dated Anthropic snapshot; AEGIS_MODEL wins)")
     ap.add_argument("--max-workers", type=int, default=8)
     ap.add_argument("--max-seconds", type=float, default=20.0, help="swarm wall-clock cap per alert")
     ap.add_argument("--out", default=None, help="write the JSON results here")
