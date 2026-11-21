@@ -180,7 +180,9 @@ def test_hold_is_applied_before_the_chain_is_sealed():
         def post_tool_call(self, *a, **k):
             return None
     governed = types.SimpleNamespace(guard=Guard(), begin_alert=lambda *_: (_ for _ in ()).throw(TimeoutError("x")))
-    pytest.importorskip("acp")
+    acp_mod = pytest.importorskip("acp")
+    if not hasattr(acp_mod, "get_guard"):
+        pytest.skip("installed 'acp' is not acp-sdk (no get_guard)")
     o.handle = gov._guard_handle(o, governed)
     chain = o.handle({"id": "A5"})
     assert sealed == [[True]] and chain.metadata.get("governance_unavailable")

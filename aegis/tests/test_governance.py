@@ -14,6 +14,8 @@ from pathlib import Path
 import pytest
 
 acp = pytest.importorskip("acp", reason="acp-sdk not installed")
+if not hasattr(acp, "get_guard"):     # a stale unrelated package named `acp` must skip, not fail red
+    pytest.skip("installed 'acp' is not acp-sdk (no get_guard)", allow_module_level=True)
 from acp import ACPViolation  # noqa: E402
 
 from aegis import governance  # noqa: E402
