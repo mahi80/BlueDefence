@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/55ef1596-70f5-43de-933c-7bd033773dc6
 
 Full-resolution copy: [`docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4`](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4) (36 MB, download) · 720p copy: [`docs/media/walkthrough/BlueDefence-AEGIS-walkthrough-720p.mp4`](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough-720p.mp4)
 
-[![AEGIS architecture — edge shim → deterministic detection → Agent Q triage → governed containment → learning loop](docs/media/walkthrough/architecture.png)](https://github.com/user-attachments/assets/55ef1596-70f5-43de-933c-7bd033773dc6)
+[![AEGIS architecture — edge shim → deterministic detection → Agent Q triage → governed containment → learning loop](docs/media/walkthrough/architecture.png)](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4)
 
 **AEGIS** — an autonomous SOC and network-operations brain for banks. It reads the bank's
 security *and* network telemetry, reaches a verdict deterministically where it can and with a
