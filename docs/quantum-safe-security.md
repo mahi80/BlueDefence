@@ -161,3 +161,47 @@ Candidate family guidance:
 Each work package requires runtime confirmation, protocol and parameter-set selection, library/HSM/vendor validation, non-production functional/performance/interoperability testing, security and business approvals, controlled deployment, evidence capture and a rehearsed rollback plan.
 
 **No live migration is performed.** The plan is a proposal and must not be treated as an implementation instruction. It intentionally avoids generated configuration changes, key generation, certificate issuance, or production deployment. Approval and execution workflows will require a separate AEGIS integration with authenticated identities, policy checks, change tickets, immutable audit evidence and explicit human confirmation.
+
+## AEGIS migration governance and approval ledger
+
+QSS migration governance is implemented as a planning/approval ledger and can mirror every recorded event into the existing AEGIS `AuditLog` by passing the live audit-log instance as `audit_log=` to the governance functions. The QSS ledger is append-only JSONL, mode 0600 on creation, fsynced per event, protected by a SHA-256 hash chain and HMAC using `AEGIS_QSS_GOVERNANCE_KEY` (minimum 32 bytes). A missing key or integrity failure blocks the workflow.
+
+### Governance contract
+
+- Every case is tied to a migration work-package ID and a change-ticket reference.
+- Evidence is recorded by reference/summary, not by copying secrets or private keys into the ledger.
+- Approval requires all six evidence categories: runtime use confirmed, protocol role confirmed, vendor/HSM compatibility, non-production test results, rollback plan and change ticket.
+- Two distinct authenticated identities are required: `security_architecture` and `business_owner`.
+- A role can decide only once; rejection/cancellation are terminal.
+- AEGIS audit mirroring failure raises an error and holds the workflow even though the QSS ledger event is already durable. Reconcile the ledger and AEGIS audit before retrying.
+- The module accepts `authenticated_actor_id` from its caller. It does **not** authenticate users, establish RBAC, validate ticket existence, store evidence blobs, or execute a migration. Production API integration must derive actor IDs from AEGIS's authenticated identity/session, enforce role membership server-side, serialize case mutations, and use a protected secret manager for the HMAC key.
+
+Example integration (inside an authenticated AEGIS service handler):
+
+```python
+from aegis.crypto_inventory.migration_governance import (
+    create_migration_case, record_evidence, record_approval,
+)
+
+create_migration_case(
+    ledger_path, work_package,
+    authenticated_actor_id=session.subject,
+    change_ticket=validated_change_ticket,
+    audit_log=pipeline.audit,
+)
+record_evidence(
+    ledger_path, work_package["work_package_id"],
+    authenticated_actor_id=session.subject,
+    evidence={"runtime_use_confirmed": "evidence://ticket/attachment/1"},
+    audit_log=pipeline.audit,
+)
+record_approval(
+    ledger_path, work_package["work_package_id"],
+    role=server_authorized_role,
+    authenticated_actor_id=session.subject,
+    decision="approve", reason="Reviewed against attached evidence",
+    audit_log=pipeline.audit,
+)
+```
+
+This is a governance foundation, not a production execution endpoint. An approved case means the two required roles approved the documented plan; it does not authorize an automated cryptographic change. Execution remains outside this module and requires a separately reviewed change executor with explicit change-window controls, authenticated confirmation, rollback and post-change verification.
