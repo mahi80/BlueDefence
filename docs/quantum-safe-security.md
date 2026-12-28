@@ -147,3 +147,17 @@ Controlled values:
 - `exposure`, `criticality`, `data_lifetime`: use the values defined in the risk-scoring section.
 
 The dashboard includes application count, mapped finding count and unassigned finding count. All owner and dependency fields are supplied by the operator and must be reconciled with the bank's authoritative CMDB/service catalogue. No live CMDB integration or automatic migration execution is included in this phase.
+
+## PQC migration planner — planning-only
+
+The CBOM now includes a `migration_plan` section with a work package for each classical public-key/key-agreement candidate. Each package carries the finding reference, application and owner mapping, risk priority, declared vendor/HSM/PQC/crypto-agility dependencies, candidate PQC families, test gates, approval checkpoints and rollback requirements.
+
+Candidate family guidance:
+- ECDH and finite-field DH: assess ML-KEM (FIPS 203) for key establishment, including protocol/hybrid and peer compatibility.
+- DSA/ECDSA: assess ML-DSA (FIPS 204) and, where appropriate, SLH-DSA (FIPS 205) for signatures.
+- RSA: preserve both possible roles in the work package. RSA may be used for signatures or key establishment; static text discovery cannot tell which. Do not select a replacement until runtime use and protocol role are confirmed.
+- Other or unknown primitives: manual cryptographic review before target selection.
+
+Each work package requires runtime confirmation, protocol and parameter-set selection, library/HSM/vendor validation, non-production functional/performance/interoperability testing, security and business approvals, controlled deployment, evidence capture and a rehearsed rollback plan.
+
+**No live migration is performed.** The plan is a proposal and must not be treated as an implementation instruction. It intentionally avoids generated configuration changes, key generation, certificate issuance, or production deployment. Approval and execution workflows will require a separate AEGIS integration with authenticated identities, policy checks, change tickets, immutable audit evidence and explicit human confirmation.
