@@ -87,7 +87,7 @@ From the repository root:
 pytest aegis/tests/test_banking_edition.py aegis/tests/test_banking_scenario.py -q
 ```
 
-These tests validate the current treasury fast path's single-transfer and repeated-transfer decisions. They do not validate a live bank connector, a payment network, or the undisclosed Axis Bank incident.
+These tests validate the treasury thresholds and the local deterministic scenario adapter. They do not validate live bank connectors, a payment network, cross-source production correlation, or the undisclosed Axis Bank incident.
 
 ## Current gaps to close before production claims
 
