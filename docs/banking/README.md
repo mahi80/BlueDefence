@@ -70,6 +70,15 @@ The current deterministic treasury fast path can be regression-tested without a 
 
 Suggested pilot measures (agree thresholds with the bank before day one): confirmed-incident recall on replay, false positives per 1,000 events, analyst time saved, time-to-triage, feed-to-verdict latency, containment precision and rollback success.
 
+## Run the executable synthetic payment exercise
+
+The runner executes payment stages against the existing deterministic treasury fast path. Identity, API and EDR events are explicitly reported as context-only until their source adapters are connected; this is not an end-to-end multi-source ingestion claim.
+
+```bash
+AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \\
+  python -m aegis.eval.banking_scenario --output /tmp/banking-scenario-report.json
+```
+
 ## Run the deterministic regression
 
 From the repository root:
