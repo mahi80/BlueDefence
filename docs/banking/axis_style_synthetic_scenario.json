@@ -29,7 +29,7 @@
         "dual_control": false
       },
       "expected": {
-        "signal": "privileged identity anomaly",
+        "signal": "unauthorised payment-signer allowlist change with missing ticket, outside-window activity and disabled dual control",
         "handling": "identity/privileged detector; correlate with change ticket and endpoint context"
       }
     },
@@ -69,7 +69,7 @@
       },
       "expected": {
         "signal": "endpoint/privileged corroboration",
-        "handling": "EDR specialist and blast-radius investigation"
+        "handling": "privileged endpoint compromise fast path; production EDR adapter and host/user identity mapping remain required"
       }
     },
     {
