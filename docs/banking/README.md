@@ -72,7 +72,7 @@ Suggested pilot measures (agree thresholds with the bank before day one): confir
 
 ## Run the executable synthetic payment exercise
 
-The runner executes payment stages against the existing deterministic treasury fast path. Identity, API and EDR events are explicitly reported as context-only until their source adapters are connected; this is not an end-to-end multi-source ingestion claim.
+The runner maps the synthetic IdP, API-gateway and EDR records into existing canonical AEGIS alert shapes and exercises the privileged-identity, object-walk and treasury deterministic fast paths. This is a local fixture adapter, not a production source connector: no live IdP, gateway, EDR, payment feed, LLM or enforcement connector is invoked.
 
 ```bash
 AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \
