@@ -1,0 +1,177 @@
+"""Fail-closed governance ledger for QSS migration work packages.
+
+This records planning and approvals only. It never performs cryptographic changes.
+The caller must authenticate approvers and pass their stable identity; this module
+does not trust display names as authentication.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+GENESIS = "0" * 64
+APPROVAL_ROLES = {"security_architecture", "business_owner"}
+TERMINAL = {"rejected", "cancelled"}
+REQUIRED_EVIDENCE = {
+    "runtime_use_confirmed", "protocol_role_confirmed", "vendor_hsm_compatibility",
+    "nonproduction_test_results", "rollback_plan", "change_ticket",
+}
+
+class GovernanceError(ValueError):
+    """A migration governance precondition was not met."""
+
+def _canonical(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+def _key() -> bytes:
+    value = os.environ.get("AEGIS_QSS_GOVERNANCE_KEY", "")
+    if len(value.encode()) < 32:
+        raise GovernanceError("AEGIS_QSS_GOVERNANCE_KEY must contain at least 32 bytes")
+    return value.encode()
+
+def _read(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    rows = []
+    previous = GENESIS
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            digest = row.pop("record_hash")
+            signature = row.pop("record_hmac")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise GovernanceError(f"ledger row {number} is malformed") from exc
+        if row.get("previous_hash") != previous:
+            raise GovernanceError(f"ledger chain broken at row {number}")
+        expected = hashlib.sha256(previous.encode() + _canonical(row)).hexdigest()
+        expected_sig = hmac.new(_key(), expected.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(str(digest), expected) or not hmac.compare_digest(str(signature), expected_sig):
+            raise GovernanceError(f"ledger integrity check failed at row {number}")
+        row["record_hash"] = digest
+        row["record_hmac"] = signature
+        rows.append(row)
+        previous = digest
+    return rows
+
+def _append(path: Path, event: dict[str, Any]) -> dict[str, Any]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = _read(path)
+    previous = rows[-1]["record_hash"] if rows else GENESIS
+    body = {"event_id": uuid.uuid4().hex, "recorded_at": time.time(),
+            "previous_hash": previous, **event}
+    digest = hashlib.sha256(previous.encode() + _canonical(body)).hexdigest()
+    signature = hmac.new(_key(), digest.encode(), hashlib.sha256).hexdigest()
+    stored = {**body, "record_hash": digest, "record_hmac": signature}
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    fd = os.open(path, flags, 0o600)
+    try:
+        with os.fdopen(fd, "a", encoding="utf-8") as stream:
+            stream.write(json.dumps(stored, sort_keys=True) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except Exception:
+        raise
+    return stored
+
+def _latest(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    state: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        package = row.get("work_package_id")
+        if package:
+            state[package] = {**state.get(package, {}), **row}
+    return state
+
+def create_migration_case(path: str | Path, package: dict[str, Any], *,
+                          authenticated_actor_id: str, change_ticket: str) -> dict[str, Any]:
+    """Register a work package. Actor identity must come from the authenticated caller."""
+    if not authenticated_actor_id.strip() or not change_ticket.strip():
+        raise GovernanceError("authenticated actor ID and change-ticket reference are required")
+    package_id = str(package.get("work_package_id", "")).strip()
+    if not package_id:
+        raise GovernanceError("work_package_id is required")
+    rows = _read(Path(path))
+    if package_id in _latest(rows):
+        raise GovernanceError(f"migration case already exists: {package_id}")
+    return _append(Path(path), {
+        "event": "case_created", "work_package_id": package_id,
+        "actor_id": authenticated_actor_id, "change_ticket": change_ticket,
+        "package_snapshot": package, "status": "proposed",
+        "approvals": {}, "evidence": {},
+    })
+
+def record_evidence(path: str | Path, work_package_id: str, *,
+                    authenticated_actor_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    if not authenticated_actor_id.strip():
+        raise GovernanceError("authenticated actor ID is required")
+    unknown = set(evidence) - REQUIRED_EVIDENCE
+    if unknown:
+        raise GovernanceError(f"unsupported evidence fields: {sorted(unknown)}")
+    if not evidence:
+        raise GovernanceError("at least one evidence item is required")
+    if any(not isinstance(v, str) or not v.strip() for v in evidence.values()):
+        raise GovernanceError("evidence values must be non-empty references or summaries")
+    p = Path(path)
+    state = _latest(_read(p)).get(work_package_id)
+    if not state or state.get("status") in TERMINAL:
+        raise GovernanceError("case missing or terminal")
+    return _append(p, {"event": "evidence_recorded", "work_package_id": work_package_id,
+                       "actor_id": authenticated_actor_id, "evidence": evidence})
+
+def record_approval(path: str | Path, work_package_id: str, *, role: str,
+                    authenticated_actor_id: str, decision: str, reason: str) -> dict[str, Any]:
+    """Require two distinct authenticated people; approver identity is never self-asserted by UI text."""
+    if role not in APPROVAL_ROLES or decision not in {"approve", "reject"}:
+        raise GovernanceError("role or decision is not permitted")
+    if not authenticated_actor_id.strip() or not reason.strip():
+        raise GovernanceError("authenticated actor ID and decision reason are required")
+    p = Path(path)
+    state = _latest(_read(p)).get(work_package_id)
+    if not state or state.get("status") in TERMINAL:
+        raise GovernanceError("case missing or terminal")
+    if state.get("status") == "approved":
+        raise GovernanceError("case is already approved")
+    approvals = state.get("approvals", {})
+    if role in approvals:
+        raise GovernanceError(f"{role} has already decided")
+    if any(item.get("actor_id") == authenticated_actor_id for item in approvals.values()):
+        raise GovernanceError("two-person rule: approvers must be distinct authenticated identities")
+    if decision == "approve":
+        evidence = state.get("evidence", {})
+        missing = REQUIRED_EVIDENCE - set(evidence)
+        if missing:
+            raise GovernanceError(f"approval blocked; missing evidence: {sorted(missing)}")
+    new_approvals = {**approvals, role: {"actor_id": authenticated_actor_id,
+                                         "decision": decision, "reason": reason}}
+    rejected = decision == "reject"
+    approved = (not rejected and all(r in new_approvals and new_approvals[r]["decision"] == "approve"
+                                     for r in APPROVAL_ROLES))
+    return _append(p, {"event": "approval_decided", "work_package_id": work_package_id,
+                       "actor_id": authenticated_actor_id, "role": role,
+                       "decision": decision, "reason": reason,
+                       "approvals": new_approvals,
+                       "status": "rejected" if rejected else "approved" if approved else "awaiting_second_approval"})
+
+def cancel_migration_case(path: str | Path, work_package_id: str, *,
+                          authenticated_actor_id: str, reason: str) -> dict[str, Any]:
+    if not authenticated_actor_id.strip() or not reason.strip():
+        raise GovernanceError("authenticated actor ID and cancellation reason are required")
+    p = Path(path)
+    state = _latest(_read(p)).get(work_package_id)
+    if not state or state.get("status") in TERMINAL:
+        raise GovernanceError("case missing or already terminal")
+    return _append(p, {"event": "case_cancelled", "work_package_id": work_package_id,
+                       "actor_id": authenticated_actor_id, "reason": reason, "status": "cancelled"})
+
+def migration_case_status(path: str | Path, work_package_id: str) -> dict[str, Any]:
+    state = _latest(_read(Path(path))).get(work_package_id)
+    if not state:
+        raise GovernanceError("migration case not found")
+    return state
