@@ -3,6 +3,7 @@ import argparse
 import json
 from aegis.crypto_inventory.scanner import scan_path, write_cbom
 from aegis.crypto_inventory.certificates import discover_certificates
+from aegis.crypto_inventory.risk import prioritise_inventory
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a read-only cryptographic inventory (CBOM).")
@@ -13,6 +14,7 @@ def main() -> int:
     args = parser.parse_args()
     document = scan_path(args.target)
     document["certificates"] = discover_certificates(args.target)
+    document = prioritise_inventory(document)
     if args.tls_host:
         from aegis.crypto_inventory.tls import assess_tls_endpoint
         document["tls_endpoint"] = assess_tls_endpoint(args.tls_host, args.tls_port)
