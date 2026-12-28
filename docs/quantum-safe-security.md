@@ -85,3 +85,32 @@ The score is a transparent triage heuristic, not a cryptographic strength metric
 - score capped at 100; ACT NOW ≥75, ACT ≥55, SCHEDULE ≥35, otherwise MONITOR.
 
 The CLI currently uses unknown/default asset context unless a future integration supplies verified owner metadata. Do not interpret its default score as a bank-specific risk assessment.
+
+## Management dashboard and bank-owned context
+
+The CBOM now includes a machine-readable `dashboard` projection: inventory KPIs, classical/PQC candidate counts, certificate count, algorithm distribution, priority distribution and the ten highest-scoring findings with reasons.
+
+Bank asset context is supplied separately as JSON keyed by the exact `bom-ref`. Example:
+
+```json
+{
+  "crypto-<finding-id>": {
+    "exposure": "internet",
+    "criticality": "critical",
+    "data_lifetime": "10y+"
+  }
+}
+```
+
+Supported values:
+- exposure: `internet`, `external`, `partner`, `internal`, `isolated`, `unknown`
+- criticality: `critical`, `high`, `medium`, `low`, `unknown`
+- data_lifetime: `10y+`, `5-10y`, `1-5y`, `<1y`, `unknown`
+
+Run with context:
+
+```bash
+python -m aegis.crypto_inventory ./bank-project --asset-context ./bank-asset-context.json --output ./artifacts/cbom.json
+```
+
+The context file is operator-provided, not discovered or verified by the scanner. Treat the dashboard as a reporting projection over candidate findings, not a live bank posture score. Integrations should map findings to application/service ownership and validate context with asset owners before operational use.
