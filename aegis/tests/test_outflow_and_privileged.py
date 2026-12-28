@@ -65,6 +65,56 @@ def test_customer_account_large_new_payee_is_suspicious_not_treasury():
     assert (c.verdict, c.confidence) == ("suspicious", 0.75) and c.metadata["treasury"]["treasury_sender"] is False
 
 
+def _at_epoch(i, ts, *, sender="ACC-TREASURY-NOSTRO-01"):
+    from datetime import datetime, timezone
+    stamp = datetime.fromtimestamp(ts, timezone.utc).isoformat()
+    return _txn(i, minute=0, sender=sender) | {"timestamp": stamp}
+
+
+def test_out_of_order_event_is_quarantined_and_cannot_create_false_burst():
+    first = treasury_outflow_chain(_at_epoch(1, 1_000_000))
+    late = treasury_outflow_chain(_at_epoch(2, 991_000))
+    third = treasury_outflow_chain(_at_epoch(3, 1_000_001))
+    assert first.verdict == "suspicious"
+    assert late.metadata["treasury"]["timestamp_valid"] is False
+    assert third.verdict == "suspicious"
+    assert not third.metadata.get("outflow_breaker")
+    assert third.metadata["treasury"]["count"] == 2
+
+
+def test_replay_after_window_expiry_does_not_reenter_burst_ledger():
+    a = _at_epoch(1, 1_000_000)
+    b = _at_epoch(2, 1_000_100)
+    c = _at_epoch(3, 1_010_000)
+    treasury_outflow_chain(a)
+    treasury_outflow_chain(b)
+    latest = treasury_outflow_chain(c)
+    replay_a = treasury_outflow_chain(a)
+    replay_b = treasury_outflow_chain(b)
+    assert latest.verdict == "suspicious"
+    assert not latest.metadata.get("outflow_breaker")
+    assert replay_a.metadata["treasury"]["timestamp_valid"] is False
+    assert replay_b.metadata["treasury"]["timestamp_valid"] is False
+
+
+def test_missing_timestamp_is_not_replaced_with_wall_clock():
+    event = _txn(1)
+    event.pop("timestamp")
+    assert not is_treasury_outflow(event)
+    chain = treasury_outflow_chain(event)
+    assert chain.metadata["treasury"]["timestamp_valid"] is False
+    assert not chain.metadata["treasury"]["burst"]
+
+
+def test_events_24_hours_apart_do_not_form_a_burst():
+    first = treasury_outflow_chain(_at_epoch(1, 1_000_000))
+    second = treasury_outflow_chain(_at_epoch(2, 1_086_400))
+    third = treasury_outflow_chain(_at_epoch(3, 1_172_800))
+    assert all(c.verdict == "suspicious" for c in (first, second, third))
+    assert all(not c.metadata.get("outflow_breaker") for c in (first, second, third))
+    assert third.metadata["treasury"]["count"] == 1
+
+
 # ---- breaker -------------------------------------------------------------
 
 def _burst_chain():

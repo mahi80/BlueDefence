@@ -113,8 +113,8 @@
         "beneficiary_geo": "SG"
       },
       "expected": {
-        "signal": "repeated high-value transfers to new beneficiaries",
-        "verdict": "malicious_after_configured_burst_threshold",
+        "signal": "second high-value transfer to a new beneficiary; below the configured three-transfer burst threshold",
+        "verdict": "suspicious",
         "handling": "outbound hold proposal, approval/dual-control and audit receipt"
       }
     },
@@ -146,7 +146,7 @@
       "name": "Investigation and analyst decision",
       "source": "aegis",
       "event_type": "incident.correlated",
-      "timestamp": "2026-01-12T09:09:00Z",
+      "timestamp": "2026-01-12T09:11:00Z",
       "event": {
         "incident_id": "SYN-INC-001",
         "related_alerts": [
@@ -157,7 +157,7 @@
           "SYN-TXN-002",
           "SYN-TXN-003"
         ],
-        "requested_action": "hold outbound from SYN-TREASURY-01"
+        "requested_action": "hold outbound:TREASURY-SYN-01"
       },
       "expected": {
         "signal": "evidence-backed correlated incident",

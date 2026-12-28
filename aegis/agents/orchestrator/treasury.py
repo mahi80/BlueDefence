@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from collections import OrderedDict
 from datetime import datetime
 from typing import Any
@@ -119,15 +118,22 @@ def is_new_beneficiary(alert: dict) -> bool:
     return _beneficiary_known(alert) is not True
 
 
-def _ts(alert: dict) -> float:
+def _ts(alert: dict) -> float | None:
+    """Return authoritative event time; missing or malformed timestamps are never replaced by arrival time."""
     for k in ("timestamp", "event_time", "@timestamp"):
         v = alert.get(k)
-        if isinstance(v, str) and v:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+        if isinstance(v, str) and v.strip():
             try:
-                return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+                parsed = datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    from datetime import timezone
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed.timestamp()
             except ValueError:
                 continue
-    return time.time()
+    return None
 
 
 class _Ledger:
@@ -135,7 +141,7 @@ class _Ledger:
     transfers cannot evict the high-value ones (a 1,000-entry deque did: a 3 x INR 2 crore drain with a 1,098-payout
     run between the transfers read as no burst — review round 5 Y5-5)."""
 
-    __slots__ = ("high", "small", "small_total", "split_alert_txn", "split_alerted_at")
+    __slots__ = ("high", "small", "small_total", "split_alert_txn", "split_alerted_at", "seen", "max_event_ts")
 
     def __init__(self) -> None:
         self.high: OrderedDict[str, tuple[float, float]] = OrderedDict()     # txn id -> (ts, amount), oldest first
@@ -143,19 +149,23 @@ class _Ledger:
         self.small_total = 0.0
         self.split_alerted_at: float | None = None   # when this window's split total last raised a chain
         self.split_alert_txn = ""                     # the transfer that raised it (re-evaluating it says True again)
+        self.seen: OrderedDict[str, float] = OrderedDict()  # dedupe retention is independent of the active burst window
+        self.max_event_ts: float | None = None
 
     def expire(self, now: float, window: float) -> None:
+        """Evict by event time, not insertion order; late records cannot pin expired entries."""
         cutoff = now - window
-        while self.high and next(iter(self.high.values()))[0] < cutoff:
-            self.high.popitem(last=False)
-        while self.small and next(iter(self.small.values()))[0] < cutoff:
-            _, (_, a) = self.small.popitem(last=False)
-            self.small_total -= a
+        self.high = OrderedDict((k, v) for k, v in self.high.items() if v[0] >= cutoff)
+        self.small = OrderedDict((k, v) for k, v in self.small.items() if v[0] >= cutoff)
+        self.small_total = sum(amount for _, amount in self.small.values())
+        # Retain transaction identities for 24h even after they leave the burst window.
+        dedupe_cutoff = now - 86400.0
+        self.seen = OrderedDict((k, ts) for k, ts in self.seen.items() if ts >= dedupe_cutoff)
         if self.split_alerted_at is not None and self.split_alerted_at < cutoff:
             self.split_alerted_at = None
 
     def empty(self) -> bool:
-        return not self.high and not self.small
+        return not self.high and not self.small and not self.seen
 
 
 _MAX_HIGH, _MAX_SMALL = 1000, 50_000
@@ -183,25 +193,39 @@ class _OutflowBook:
         n, total, _nh, _th = self.add_detail(sender, ts, amount, txn_id, window)
         return n, total
 
+    def is_stale(self, sender: str, ts: float, window: float) -> bool:
+        """Reject an event arriving more than one active window behind the sender watermark."""
+        with self._lock:
+            led = self._by_sender.get(sender)
+            return bool(led and led.max_event_ts is not None and ts < led.max_event_ts - window)
+
     def add_detail(self, sender: str, ts: float, amount: float, txn_id: str, window: float
                    ) -> tuple[int, float, int, float]:
-        """(transfers, total, high-value transfers, high-value total) in the window."""
+        """(transfers, total, high-value transfers, high-value total) in the event-time window."""
         line = high_value_inr()
         with self._lock:
             led = self._ledger(sender)
-            if txn_id not in led.high and txn_id not in led.small:      # O(1) dedupe (was a scan of the deque)
+            if led.max_event_ts is not None and ts < led.max_event_ts - window:
+                high_total = sum(a for _, a in led.high.values())
+                return (len(led.high) + len(led.small), high_total + max(0.0, led.small_total),
+                        len(led.high), high_total)
+            newest = max(ts, led.max_event_ts if led.max_event_ts is not None else ts)
+            led.max_event_ts = newest
+            led.expire(newest, window)
+            if txn_id not in led.seen:
+                led.seen[txn_id] = ts
+                while len(led.seen) > 100_000:
+                    led.seen.popitem(last=False)
                 if amount >= line:
                     led.high[txn_id] = (ts, amount)
-                    while len(led.high) > _MAX_HIGH:
-                        led.high.popitem(last=False)
                 else:
                     led.small[txn_id] = (ts, amount)
                     led.small_total += amount
-                    while len(led.small) > _MAX_SMALL:
-                        _, (_, a) = led.small.popitem(last=False)
-                        led.small_total -= a
-            newest = max([ts] + [v[0] for v in (next(reversed(d.values())) for d in (led.high, led.small) if d)])
-            led.expire(newest, window)
+                while len(led.high) > _MAX_HIGH:
+                    led.high.popitem(last=False)
+                while len(led.small) > _MAX_SMALL:
+                    _, (_, a) = led.small.popitem(last=False)
+                    led.small_total -= a
             high_total = sum(a for _, a in led.high.values())
             n, total = len(led.high) + len(led.small), high_total + max(0.0, led.small_total)
             out = (n, total, len(led.high), high_total)
@@ -265,9 +289,14 @@ def is_treasury_outflow(alert: dict) -> bool:
         return False
     if not is_new_beneficiary(alert):
         return False
+    ts = _ts(alert)
+    if ts is None:
+        return False
+    sender = _sender(alert)
+    if BOOK.is_stale(sender, ts, _window_s()):
+        return False
     if amount >= high_value_inr():
         return True
-    sender, ts = _sender(alert), _ts(alert)
     _n, total = BOOK.add(sender, ts, amount, _txn_id(alert), _window_s())
     # once per window per sender: the split total crossing the line is one finding, not one per later transfer
     return total >= high_value_inr() and BOOK.claim_split_alert(sender, ts, _window_s(), _txn_id(alert))
@@ -281,7 +310,17 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
     amount = _num(alert.get("amount_inr")) or 0.0
     sender, txn = _sender(alert), _txn_id(alert)
     treasury = is_treasury_sender(alert)
-    count, total, n_high, high_total = BOOK.add_detail(sender, _ts(alert), amount, txn, _window_s())
+    ts = _ts(alert)
+    if ts is None or BOOK.is_stale(sender, ts, _window_s()):
+        chain = EvidenceChain(alert_id=txn, investigated_by="treasury", verdict="suspicious", confidence=0.50)
+        reason = "missing or out-of-order event timestamp; payment quarantined from burst aggregation"
+        chain.evidence.append(EvidenceItem(source=str(alert.get("source") or "txn_stream"), weight="medium",
+                                           signal=reason, raw_data={"timestamp": alert.get("timestamp") or alert.get("event_time")}))
+        chain.reasoning.append(ReasoningStep(step=1, action="Treasury timestamp guard", observation=reason,
+                                             conclusion="suspicious"))
+        chain.metadata["treasury"] = {"sender": sender, "timestamp_valid": False, "burst": False, "count": 0}
+        return chain.finalize()
+    count, total, n_high, high_total = BOOK.add_detail(sender, ts, amount, txn, _window_s())
     # Only transfers at or above the line count toward the drain burst that the breaker may hold on its own: three
     # ordinary INR 34 lakh supplier payments are not a drain (review round 4 S4-1). Splits below the line still
     # raise a human-held chain once they add up to the line.

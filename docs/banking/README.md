@@ -72,12 +72,24 @@ Suggested pilot measures (agree thresholds with the bank before day one): confir
 
 ## Run the executable synthetic payment exercise
 
-The runner maps the synthetic IdP, API-gateway and EDR records into existing canonical AEGIS alert shapes and exercises the privileged-identity, object-walk and treasury deterministic fast paths. This is a local fixture adapter, not a production source connector: no live IdP, gateway, EDR, payment feed, LLM or enforcement connector is invoked.
+The runner is deliberately limited to a fixture contract check. It preserves the scenario's event fields and promotes a stage timestamp when the event itself has none; it does not invoke any detector, Orchestrator.handle, audit sealing, contracts.gate, autonomy/breaker, HITL or connector. Its output must not be described as detections or end-to-end correlation. No live IdP, gateway, EDR, payment feed, LLM or enforcement connector is invoked.
 
 ```bash
 AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \
   python -m aegis.eval.banking_scenario --output /tmp/banking-scenario-report.json
 ```
+
+## Run the fixture contract check
+
+From the repository root:
+
+```bash
+python -m aegis.eval.banking_scenario
+```
+
+The report labels every stage `contract_check_only`, reports zero detections, and makes no detector-performance claim. The API object-walk detector has separate unit coverage using synthetic request records and no ownership source.
+
+The treasury outflow ledger is in-process and single-process only. Its bounded state is not shared across workers or hosts; do not run multiple independent workers as if they shared a consistent burst view. A production deployment needs an authoritative stream partitioning and shared idempotency/watermark design validated with the bank.
 
 ## Run the deterministic regression
 
@@ -87,7 +99,7 @@ From the repository root:
 pytest aegis/tests/test_banking_edition.py aegis/tests/test_banking_scenario.py -q
 ```
 
-These tests validate the treasury thresholds and the local deterministic scenario adapter. They do not validate live bank connectors, a payment network, cross-source production correlation, or the undisclosed Axis Bank incident.
+These tests validate treasury event-time and replay guards, the real API object-walk detector in isolation, and the fixture contract checker. They do not validate live bank connectors, a payment network, cross-source production correlation, or the undisclosed Axis Bank incident.
 
 ## Current gaps to close before production claims
 
