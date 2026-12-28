@@ -14,17 +14,19 @@
   "stages": [
     {
       "id": "S1",
-      "name": "Identity anomaly",
+      "name": "Payment-signer beneficiary allowlist changed without approved change",
       "source": "idp",
-      "event_type": "auth.session_risk",
+      "event_type": "privileged.control_change",
       "timestamp": "2026-01-12T09:00:00Z",
       "event": {
         "alert_id": "SYN-IDP-001",
         "user_id": "SYN-SVC-PAYMENTS",
         "source_ip": "198.51.100.24",
-        "mfa_change": true,
-        "device_posture": "unknown",
-        "ticket_id": null
+        "event": "beneficiary_allowlist_updated",
+        "target": "payment signer",
+        "ticket_id": null,
+        "outside_change_window": true,
+        "dual_control": false
       },
       "expected": {
         "signal": "privileged identity anomaly",
@@ -35,7 +37,7 @@
       "id": "S2",
       "name": "API object enumeration",
       "source": "api_gateway",
-      "event_type": "api.object_access_pattern",
+      "event_type": "api.object_walk",
       "timestamp": "2026-01-12T09:02:00Z",
       "event": {
         "alert_id": "SYN-API-001",
@@ -54,7 +56,7 @@
       "id": "S3",
       "name": "Endpoint corroboration",
       "source": "edr",
-      "event_type": "endpoint.process_alert",
+      "event_type": "endpoint.credential_access",
       "timestamp": "2026-01-12T09:04:00Z",
       "event": {
         "alert_id": "SYN-EDR-001",
@@ -62,6 +64,7 @@
         "user_id": "SYN-SVC-PAYMENTS",
         "severity": "high",
         "process_family": "unapproved_remote_tool",
+        "event": "credential_store_read",
         "ticket_id": null
       },
       "expected": {
