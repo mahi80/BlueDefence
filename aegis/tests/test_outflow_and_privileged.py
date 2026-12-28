@@ -154,6 +154,212 @@ def test_missing_or_malformed_timestamps_are_human_held_and_cannot_form_burst():
             assert hold.requires_hitl is True and hold.target == f"txn:T{i}"
 
 
+@pytest.mark.parametrize("naive", ["2026-10-29T20:05:00", "2026-10-29 20:05:00.123456"])
+def test_timezone_naive_timestamp_is_rejected_not_assumed_utc(naive):
+    event = _txn(1, minute=5) | {"timestamp": naive}
+    assert is_treasury_outflow(event) is True
+    chain = treasury_outflow_chain(event)
+    meta = chain.metadata["treasury"]
+    assert (chain.verdict, chain.confidence) == ("suspicious", 0.85)
+    assert meta["timestamp_valid"] is False and meta["timestamp_reason"] == "naive_timestamp"
+    assert meta["burst"] is False and meta["count"] == 0 and meta["auto_blocked"] is False
+    assert not chain.metadata.get("outflow_breaker")
+    hold = next(a for a in chain.recommended_actions if a.action_type == "hold")
+    assert hold.requires_hitl is True and hold.target == "txn:T1"
+
+
+def test_naive_timestamps_cannot_form_a_burst_or_advance_the_watermark():
+    for i, minute in ((1, 45), (2, 46), (3, 47)):
+        event = _txn(i, minute=minute)
+        event["timestamp"] = f"2026-10-29T20:{minute:02d}:00"
+        chain = treasury_outflow_chain(event)
+        assert chain.metadata["treasury"]["timestamp_reason"] == "naive_timestamp"
+        assert chain.metadata["treasury"]["count"] == 0 and not chain.metadata.get("outflow_breaker")
+    # If any naive event had raised the watermark to 20:45+, this 20:00 event would be quarantined as stale.
+    valid = treasury_outflow_chain(_txn(4, minute=0))
+    assert valid.metadata["treasury"]["count"] == 1
+    assert "timestamp_valid" not in valid.metadata["treasury"] and not valid.metadata.get("outflow_breaker")
+
+
+def test_unix_milliseconds_are_normalized_to_seconds_and_match_second_timestamps(monkeypatch):
+    monkeypatch.setattr(treasury, "_wall_now", lambda: 1_800_000_000.0)
+    base = 1_790_000_000
+    first = treasury_outflow_chain(_at_epoch(1, base))
+    second = treasury_outflow_chain(_txn(2, minute=0) | {"timestamp": (base + 60) * 1000})
+    third = treasury_outflow_chain(_txn(3, minute=0) | {"timestamp": base + 120})
+    assert [c.metadata["treasury"]["count"] for c in (first, second, third)] == [1, 2, 3]
+    assert "timestamp_valid" not in second.metadata["treasury"] and "timestamp_valid" not in third.metadata["treasury"]
+    assert third.verdict == "malicious" and third.metadata["outflow_breaker"] is True
+
+
+def test_same_instant_in_seconds_and_milliseconds_dedupes(monkeypatch):
+    monkeypatch.setattr(treasury, "_wall_now", lambda: 1_800_000_000.0)
+    base = 1_790_000_000
+    a = treasury_outflow_chain(_txn(4, minute=0) | {"timestamp": base})
+    b = treasury_outflow_chain(_txn(4, minute=0) | {"timestamp": base * 1000})
+    assert a.metadata["treasury"]["count"] == 1
+    assert b.metadata["treasury"]["count"] == 1 and "timestamp_valid" not in b.metadata["treasury"]
+    assert not b.metadata.get("outflow_breaker")
+    id_less_a = _txn(5, minute=0) | {"timestamp": base}
+    id_less_b = _txn(5, minute=0) | {"timestamp": base * 1000}
+    id_less_a.pop("id")
+    id_less_b.pop("id")
+    assert treasury._txn_id(id_less_a) == treasury._txn_id(id_less_b)
+
+
+@pytest.mark.parametrize("value,reason", [
+    (10**14, "timestamp_unit"),
+    (1_790_000_000 * 1_000_000, "timestamp_unit"),
+    (1e300, "timestamp_unit"),
+    (10**1000, "timestamp_unit"),
+    (-5, "invalid_timestamp"),
+])
+def test_unsupported_or_extreme_numeric_timestamps_are_quarantined(value, reason):
+    event = _txn(1, minute=0) | {"timestamp": value}
+    assert is_treasury_outflow(event) is True
+    chain = treasury_outflow_chain(event)
+    meta = chain.metadata["treasury"]
+    assert meta["timestamp_valid"] is False and meta["timestamp_reason"] == reason
+    assert meta["burst"] is False and meta["count"] == 0 and meta["auto_blocked"] is False
+    assert not chain.metadata.get("outflow_breaker")
+
+
+@pytest.mark.parametrize("key,value", [
+    ("utr", "UTR-SYN-0001"),
+    ("utr_number", "UTR-SYN-0002"),
+    ("source_event_id", "SRC-EVT-9"),
+    ("event_id", "EVT-9"),
+    ("source_id", "src-9"),
+])
+def test_id_less_deduplication_prefers_utr_and_source_event_ids(key, value):
+    first = _txn(1, minute=0)
+    second = _txn(2, minute=10)
+    first.pop("id")
+    second.pop("id")
+    first[key] = value
+    second[key] = value
+    second["beneficiary_account"] = "ACC-DIFFERENT-INCIDENTAL"
+    assert treasury._txn_id(first) == value == treasury._txn_id(second)
+    c1 = treasury_outflow_chain(first)
+    c2 = treasury_outflow_chain(second)
+    assert c1.metadata["treasury"]["count"] == 1
+    assert c2.metadata["treasury"]["count"] == 1 and not c2.metadata.get("outflow_breaker")
+    hold = next(a for a in c1.recommended_actions if a.action_type == "hold")
+    assert hold.target == f"txn:{value}"
+
+
+@pytest.mark.parametrize("offset_ts", [
+    "2026-10-29T20:05:00Z",
+    "2026-10-30T01:35:00+05:30",
+    "2026-10-29T15:05:00-05:00",
+])
+def test_equivalent_timestamps_with_different_timezone_offsets_dedupe_and_compare(offset_ts):
+    event = _txn(1, minute=5)
+    event.pop("id")
+    assert event["timestamp"] == "2026-10-29T20:05:00+00:00"
+    other = {**event, "timestamp": offset_ts}
+    assert treasury._txn_id(event) == treasury._txn_id(other)
+    first = treasury_outflow_chain(event)
+    second = treasury_outflow_chain(other)
+    assert first.metadata["treasury"]["count"] == 1
+    assert second.metadata["treasury"]["count"] == 1 and not second.metadata.get("outflow_breaker")
+    assert "timestamp_valid" not in second.metadata["treasury"]
+
+
+def test_burst_window_orders_aware_timestamps_across_timezone_offsets():
+    first = _txn(1, minute=5)
+    second = _txn(2, minute=6) | {"timestamp": "2026-10-30T01:36:00+05:30"}
+    third = _txn(3, minute=7) | {"timestamp": "2026-10-29T15:07:00-05:00"}
+    chains = [treasury_outflow_chain(event) for event in (first, second, third)]
+    assert [c.metadata["treasury"]["count"] for c in chains] == [1, 2, 3]
+    assert all("timestamp_valid" not in c.metadata["treasury"] for c in chains)
+    assert chains[-1].verdict == "malicious" and chains[-1].metadata["outflow_breaker"] is True
+
+
+def test_quarantine_hold_wording_is_a_recommendation_not_an_applied_block():
+    scenarios = []
+    missing = _txn(1, minute=0)
+    missing.pop("timestamp")
+    scenarios.append(treasury_outflow_chain(missing))
+    scenarios.append(treasury_outflow_chain(_txn(2, minute=1) | {"timestamp": "2026-10-29T20:00:00"}))
+    scenarios.append(treasury_outflow_chain(_txn(3, minute=2) | {"timestamp": "2099-01-01T00:00:00Z"}))
+    BOOK.reset()
+    treasury_outflow_chain(_txn(4, minute=45))
+    late = treasury_outflow_chain(_txn(5, minute=0))
+    scenarios.append(late)
+    for chain in scenarios:
+        meta = chain.metadata["treasury"]
+        assert meta["timestamp_valid"] is False and meta["auto_blocked"] is False
+        hold = next(a for a in chain.recommended_actions if a.action_type == "hold")
+        assert hold.requires_hitl is True
+        texts = " ".join(
+            [e.signal for e in chain.evidence]
+            + [r.observation for r in chain.reasoning]
+            + [a.reasoning for a in chain.recommended_actions]
+        ).lower()
+        assert "recommend" in hold.reasoning.lower()
+        assert "no automatic block" in texts
+        for bad in ("payment held", "payment blocked", "payment has been held", "payment has been blocked",
+                    "already blocked", "hold this transfer pending"):
+            assert bad not in texts
+
+
+@pytest.mark.parametrize("where,exc", [
+    ("timestamp", OverflowError("timestamp overflow")),
+    ("timestamp", OSError("timestamp out of range")),
+    ("timestamp", ValueError("invalid timestamp")),
+    ("utcoffset", OSError("utcoffset out of range")),
+    ("fromisoformat", OSError("parser out of range")),
+])
+def test_datetime_conversion_exceptions_are_quarantined_safely(monkeypatch, where, exc):
+    import datetime as dt
+
+    class _Parsed:
+        tzinfo = object()
+
+        def utcoffset(self):
+            if where == "utcoffset":
+                raise exc
+            return dt.timedelta(0)
+
+        def timestamp(self):
+            if where == "timestamp":
+                raise exc
+            return 0.0
+
+    class _BrokenDateTime:
+        @staticmethod
+        def fromisoformat(_raw):
+            if where == "fromisoformat":
+                raise exc
+            return _Parsed()
+
+    monkeypatch.setattr(treasury, "datetime", _BrokenDateTime)
+    event = _txn(1, minute=0)
+    assert is_treasury_outflow(event) is True
+    chain = treasury_outflow_chain(event)
+    meta = chain.metadata["treasury"]
+    assert meta["timestamp_valid"] is False and meta["timestamp_reason"] == "invalid_timestamp"
+    assert meta["burst"] is False and meta["count"] == 0 and meta["auto_blocked"] is False
+    assert not chain.metadata.get("outflow_breaker")
+    hold = next(a for a in chain.recommended_actions if a.action_type == "hold")
+    assert hold.requires_hitl is True
+
+
+@pytest.mark.parametrize("ts", [
+    "0001-01-01T00:00:00+00:00",
+    "9999-12-31T23:59:59.999999+00:00",
+    "9999-12-31T23:59:59-14:00",
+])
+def test_extreme_iso_dates_are_quarantined_without_raising(ts):
+    event = _txn(1, minute=0) | {"timestamp": ts}
+    assert is_treasury_outflow(event) is True
+    chain = treasury_outflow_chain(event)
+    meta = chain.metadata["treasury"]
+    assert meta["timestamp_valid"] is False and meta["timestamp_reason"] == "invalid_timestamp"
+    assert meta["burst"] is False and meta["count"] == 0 and not chain.metadata.get("outflow_breaker")
+
+
 def test_future_dated_event_is_quarantined_and_cannot_poison_watermark(monkeypatch):
     monkeypatch.setattr(treasury, "_wall_now", lambda: 1_000_000.0)
     future = treasury_outflow_chain(_at_epoch(1, 1_086_401))        # > default 86400 s skew ahead

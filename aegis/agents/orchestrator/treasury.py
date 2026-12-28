@@ -21,12 +21,18 @@ other hold waits for a human, as ``hold`` always has. A transfer to a known bene
 threshold, is not this path's — the transaction specialist keeps it.
 
 Event-time rules (single-process ledger, in memory only): transfers are ordered by their own event
-timestamp, never arrival time. An event with a missing/malformed timestamp, one dated further ahead
-than ``AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S`` (default 86400 s), or one more than one active window behind
-the sender's newest event is **quarantined**: it never enters the burst ledger, never raises a burst or
-``outflow_breaker``, and still produces a human-held ``hold`` on ``txn:<id>``. Transaction ids are
-deduplicated for 24 h of event time and duplicates never advance the watermark or expire state. The
-ledger is bounded per sender (high-value, split-size and seen-id tables) and senders are capped by
+timestamp, never arrival time. ISO-8601 timestamps must carry an explicit timezone offset; timezone-naive
+timestamps are rejected rather than assumed UTC. Numeric timestamps are interpreted as Unix seconds, or
+normalized from Unix milliseconds when their magnitude is in the millisecond range; unsupported or
+ambiguous units are rejected. An event with a missing, malformed, naive, unsupported-unit or unconvertible
+timestamp, one dated further ahead than ``AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S`` (default 86400 s), or one more
+than one active window behind the sender's newest event is **quarantined**: it never enters the burst
+ledger, never raises a burst or ``outflow_breaker``, and still produces a human-approval ``hold``
+recommendation on ``txn:<id>`` (no automatic block is applied). Transaction ids prefer explicit
+transaction, UTR and source event identifiers over a canonical-field digest (aware timestamps are
+normalized to epoch seconds so equivalent offsets hash equally). Transaction ids are deduplicated for
+24 h of event time and duplicates never advance the watermark or expire state. The ledger is bounded per
+sender (high-value, split-size and seen-id tables) and senders are capped by
 ``AEGIS_OUTFLOW_MAX_SENDERS`` (default 100000); state is not shared across processes or restarts.
 
 Treasury senders: ``AEGIS_TREASURY_ACCOUNTS`` (comma-separated ids or prefixes) plus any account id
@@ -37,10 +43,11 @@ identity and counts the same.
 from __future__ import annotations
 
 import heapq
+import math
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from ..shared.bounded import BoundedDict
@@ -139,24 +146,84 @@ def _max_future_skew_s() -> float:
     return val if val is not None and val >= 0 else 86400.0
 
 
-def _ts(alert: dict) -> float | None:
-    """Return authoritative event time; missing or malformed timestamps are never replaced by arrival time."""
-    for k in ("timestamp", "event_time", "@timestamp"):
+_TIMESTAMP_KEYS = ("timestamp", "event_time", "@timestamp")
+# Numeric epoch units are explicit: values below 1e11 are Unix seconds (covers dates through year 5138);
+# values in [1e11, 1e14) are Unix milliseconds and are normalized to seconds. Larger magnitudes (microseconds,
+# nanoseconds or nonsense) are rejected instead of being guessed. Pre-1970 and post-year-9999 epochs are invalid.
+_EPOCH_MS_MIN = 1e11
+_EPOCH_MS_MAX = 1e14
+_MAX_EPOCH_S = 253402300799.0  # 9999-12-31T23:59:59Z
+
+
+def _numeric_ts(v: Any) -> tuple[float | None, str | None]:
+    try:
+        f = float(v)
+    except (OverflowError, TypeError, ValueError):
+        return None, "timestamp_unit"
+    if not math.isfinite(f):
+        return None, "missing"
+    if f < 0:
+        return None, "invalid_timestamp"
+    if abs(f) >= _EPOCH_MS_MIN:
+        if abs(f) >= _EPOCH_MS_MAX:
+            return None, "timestamp_unit"
+        f /= 1000.0
+    if f > _MAX_EPOCH_S:
+        return None, "invalid_timestamp"
+    return f, None
+
+
+def _iso_ts(raw: str) -> tuple[float | None, str | None]:
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None, "missing"
+    except (OSError, OverflowError):
+        return None, "invalid_timestamp"
+    try:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None, "naive_timestamp"
+    except (OSError, OverflowError, ValueError):
+        return None, "invalid_timestamp"
+    try:
+        epoch = parsed.timestamp()
+    except (OSError, OverflowError, ValueError):
+        return None, "invalid_timestamp"
+    if not math.isfinite(epoch) or epoch < 0 or epoch > _MAX_EPOCH_S:
+        return None, "invalid_timestamp"
+    return epoch, None
+
+
+def _parse_ts(alert: dict) -> tuple[float | None, str | None]:
+    """Return ``(normalized Unix seconds, rejection reason)`` for the event timestamp.
+
+    ISO-8601 input must include an explicit offset; timezone-naive timestamps are rejected rather than
+    silently assumed UTC. Numeric input supports Unix seconds and milliseconds only. Missing/malformed
+    input keeps the historical ``"missing"`` reason; other failures are distinguished for quarantine
+    evidence. Conversion errors (overflow/OS range) never escape as exceptions.
+    """
+    reason: str | None = None
+    for k in _TIMESTAMP_KEYS:
         v = alert.get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            f = float(v)
-            if f == f and f not in (float("inf"), float("-inf")):
-                return f
+        if isinstance(v, bool) or v is None:
             continue
-        if isinstance(v, str) and v.strip():
-            try:
-                parsed = datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
-            except ValueError:
+        if isinstance(v, (int, float)):
+            ts, why = _numeric_ts(v)
+        elif isinstance(v, str):
+            if not v.strip():
                 continue
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.timestamp()
-    return None
+            ts, why = _iso_ts(v)
+        else:
+            continue
+        if ts is not None:
+            return ts, None
+        reason = why or reason
+    return None, reason or "missing"
+
+
+def _ts(alert: dict) -> float | None:
+    """Return authoritative event time in Unix seconds; invalid timestamps are never replaced by arrival time."""
+    return _parse_ts(alert)[0]
 
 
 def _ts_problem(ts: float | None) -> str | None:
@@ -359,15 +426,43 @@ def split_floor_inr(alert: dict | None = None) -> float:
     return _num(os.environ.get("AEGIS_OUTFLOW_SPLIT_FLOOR_INR")) or high_value_inr() / 20
 
 
+_TXN_ID_KEYS = (
+    "id", "txn_id", "transaction_id", "transactionId", "payment_id", "paymentId",
+    "utr", "utr_number", "rrn",
+    "source_event_id", "sourceEventId", "event_id", "eventId", "source_id", "sourceId",
+    "bank_reference", "bank_ref", "reference",
+)
+
+
 def _txn_id(alert: dict) -> str:
-    """The transfer's id; without one, a digest of what identifies it. Every id-less transfer used to be
-    "unknown", so the ledger counted the first and dropped the rest as duplicates (review round 3 G7-16)."""
-    tid = alert.get("id") or alert.get("txn_id") or alert.get("transaction_id")
-    if tid:
-        return str(tid)
+    """The transfer's id; prefer explicit transaction/UTR/source-event ids, then a canonical digest.
+
+    Every id-less transfer used to be "unknown", so the ledger counted the first and dropped the rest as
+    duplicates (review round 3 G7-16). The digest normalises aware timestamps to Unix seconds so the same
+    instant written with different timezone offsets still identifies one transfer.
+    """
+    for k in _TXN_ID_KEYS:
+        v = alert.get(k)
+        if isinstance(v, bool) or v is None or isinstance(v, float):
+            continue
+        tid = str(v).strip()
+        if tid:
+            return tid
     import hashlib
-    key = "|".join(str(alert.get(k, "")) for k in ("user_id", "sender_account", "beneficiary_account", "beneficiary",
-                                                      "amount_inr", "timestamp", "event_time", "utr", "reference"))
+    ts, _reason = _parse_ts(alert)
+    if ts is not None:
+        time_key = f"epoch:{ts:.6f}"
+    else:
+        raw_ts = next((str(alert.get(k)) for k in _TIMESTAMP_KEYS if alert.get(k) not in (None, "")), "")
+        time_key = f"raw:{raw_ts}"
+    amount = _num(alert.get("amount_inr"))
+    amount_key = repr(amount) if amount is not None else str(alert.get("amount_inr", ""))
+    key = "|".join((
+        str(alert.get("user_id", "")), _sender(alert),
+        str(alert.get("beneficiary_account", "")), str(alert.get("beneficiary", "")),
+        amount_key, time_key, str(alert.get("rail", "")),
+        str(alert.get("utr", "")), str(alert.get("reference", "")),
+    ))
     return "anon-" + hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
@@ -383,7 +478,7 @@ def is_treasury_outflow(alert: dict) -> bool:
         return False
     if not is_new_beneficiary(alert):
         return False
-    ts = _ts(alert)
+    ts, _reason = _parse_ts(alert)
     if ts is None or _ts_problem(ts) is not None:
         return True  # route candidate to the timestamp-quarantine chain; never silently drop it
     if amount >= high_value_inr():
@@ -404,15 +499,18 @@ def _crore(inr: float) -> str:
 
 def _quarantine_chain(alert: dict, *, sender: str, txn: str, treasury: bool, amount: float, reason: str
                       ) -> EvidenceChain:
-    """A timestamp-invalid candidate is still a high-value new-beneficiary transfer: hold it for a human and keep it
-    out of burst aggregation. It never recommends an unattended action or sets ``outflow_breaker``."""
+    """A timestamp-invalid candidate is still a high-value new-beneficiary transfer: recommend a human hold and
+    keep it out of burst aggregation. No automatic block is applied; it never sets ``outflow_breaker``."""
     conf = 0.85 if treasury else 0.75
     why = {
         "missing": "missing or malformed event timestamp",
+        "naive_timestamp": "timezone-naive event timestamp (an explicit timezone offset is required)",
+        "timestamp_unit": "unsupported or out-of-range numeric event timestamp unit (expected Unix seconds or milliseconds)",
+        "invalid_timestamp": "event timestamp could not be safely converted",
         "future_skew": "event timestamp is further in the future than the allowed clock skew",
         "out_of_order": "event timestamp is older than the sender watermark by more than the active window",
     }.get(reason, "invalid event timestamp")
-    why += "; payment held for human review and quarantined from burst aggregation"
+    why += "; excluded from burst aggregation and recommended for human review only (no automatic block applied)"
     chain = EvidenceChain(alert_id=txn, investigated_by="treasury", verdict="suspicious", confidence=conf)
     chain.evidence.append(EvidenceItem(
         source=str(alert.get("source") or "txn_stream"), weight="high",
@@ -424,14 +522,14 @@ def _quarantine_chain(alert: dict, *, sender: str, txn: str, treasury: bool, amo
                                          conclusion="suspicious"))
     chain.recommended_actions.append(RecommendedAction(
         action_type="hold", target=f"txn:{txn}", requires_hitl=True, confidence=conf,
-        reasoning=("Hold this transfer pending a call-back to a known contact; it cannot be burst-aggregated until "
-                   "a valid event timestamp is available")))
+        reasoning=("Recommend a human hold on this transfer pending a call-back to a known contact; no automatic "
+                   "block has been applied and it cannot be burst-aggregated until a valid event timestamp is available")))
     chain.recommended_actions.append(RecommendedAction(
         action_type="escalate_to_fraud_team", target=sender, requires_hitl=True, confidence=conf,
         reasoning="Verify the new beneficiary and event timestamp out of band before release"))
     chain.metadata["treasury"] = {"sender": sender, "treasury_sender": treasury, "timestamp_valid": False,
                                   "timestamp_reason": reason, "burst": False, "count": 0, "window_s": _window_s(),
-                                  "total_inr": 0.0, "offshore": False}
+                                  "total_inr": 0.0, "offshore": False, "auto_blocked": False}
     return chain.finalize()
 
 
@@ -439,11 +537,11 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
     amount = _num(alert.get("amount_inr")) or 0.0
     sender, txn = _sender(alert), _txn_id(alert)
     treasury = is_treasury_sender(alert)
-    ts = _ts(alert)
-    problem = _ts_problem(ts)
-    if ts is None or problem is not None:
+    ts, parse_reason = _parse_ts(alert)
+    problem = parse_reason or _ts_problem(ts)
+    if problem is not None:
         return _quarantine_chain(alert, sender=sender, txn=txn, treasury=treasury, amount=amount,
-                                 reason=problem or "missing")
+                                 reason=problem)
     window = _window_s()
     status, count, total, n_high, high_total = BOOK.observe(sender, ts, amount, txn, window)
     if status == "stale":
@@ -451,7 +549,7 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
                                  reason="out_of_order")
     # Only transfers at or above the line count toward the drain burst that the breaker may hold on its own: three
     # ordinary INR 34 lakh supplier payments are not a drain (review round 4 S4-1). Splits below the line still
-    # raise a human-held chain once they add up to the line.
+    # raise a human-review chain once they add up to the line.
     burst = n_high >= _burst_n() and high_total >= high_value_inr()
     s_geo, b_geo = str(alert.get("sender_geo") or ""), str(alert.get("beneficiary_geo") or "")
     offshore = bool(s_geo and b_geo and s_geo != b_geo)
@@ -502,7 +600,7 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
     else:
         chain.recommended_actions.append(RecommendedAction(
             action_type="hold", target=f"txn:{txn}", requires_hitl=True, confidence=conf,
-            reasoning=f"Hold this transfer pending a call-back to a known contact: {why}"))
+            reasoning=f"Recommend a human hold on this transfer pending a call-back to a known contact: {why}"))
         chain.recommended_actions.append(RecommendedAction(
             action_type="escalate_to_fraud_team", target=sender, requires_hitl=True, confidence=conf,
             reasoning="Verify the new beneficiary out of band before release"))
