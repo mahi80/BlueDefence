@@ -6,6 +6,7 @@ from aegis.crypto_inventory.certificates import discover_certificates
 from aegis.crypto_inventory.risk import prioritise_inventory
 from aegis.crypto_inventory.dashboard import build_dashboard
 from aegis.crypto_inventory.application_register import load_asset_register, build_application_register
+from aegis.crypto_inventory.migration_plan import build_migration_plan
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build a read-only cryptographic inventory (CBOM).")
@@ -27,6 +28,7 @@ def main() -> int:
             parser.error(str(exc))
     document = prioritise_inventory(document, asset_context)
     document["application_register"] = build_application_register(document["components"], asset_context)
+    document["migration_plan"] = build_migration_plan(document["components"], asset_context)
     if args.tls_host:
         from aegis.crypto_inventory.tls import assess_tls_endpoint
         document["tls_endpoint"] = assess_tls_endpoint(args.tls_host, args.tls_port)
