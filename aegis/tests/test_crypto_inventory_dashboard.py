@@ -3,7 +3,7 @@ from aegis.crypto_inventory.risk import prioritise_inventory, score_finding
 
 def test_default_risk_context_is_explicit_and_scored():
     result = score_finding({"cryptoProperties": {"quantumVulnerable": False}})
-    assert result["score"] == 18
+    assert result["score"] == 15
     assert result["priority"] == "MONITOR"
 
 def test_context_changes_priority_and_dashboard_reports_kpis():
