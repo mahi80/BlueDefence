@@ -100,7 +100,7 @@ def test_replay_after_window_expiry_does_not_reenter_burst_ledger():
 def test_missing_timestamp_is_not_replaced_with_wall_clock():
     event = _txn(1)
     event.pop("timestamp")
-    assert not is_treasury_outflow(event)
+    assert is_treasury_outflow(event)  # candidate is routed to explicit timestamp quarantine
     chain = treasury_outflow_chain(event)
     assert chain.metadata["treasury"]["timestamp_valid"] is False
     assert not chain.metadata["treasury"]["burst"]

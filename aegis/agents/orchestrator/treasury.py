@@ -292,10 +292,10 @@ def is_treasury_outflow(alert: dict) -> bool:
         return False
     ts = _ts(alert)
     if ts is None:
-        return False
+        return True  # route candidate to the timestamp-quarantine chain; never silently drop it
     sender = _sender(alert)
     if BOOK.is_stale(sender, ts, _window_s()):
-        return False
+        return True  # route stale candidate to the timestamp-quarantine chain
     if amount >= high_value_inr():
         return True
     _n, total = BOOK.add(sender, ts, amount, _txn_id(alert), _window_s())
@@ -312,14 +312,19 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
     sender, txn = _sender(alert), _txn_id(alert)
     treasury = is_treasury_sender(alert)
     ts = _ts(alert)
-    if ts is None or BOOK.is_stale(sender, ts, _window_s()):
+    stale = ts is not None and BOOK.is_stale(sender, ts, _window_s())
+    if ts is None or stale:
         chain = EvidenceChain(alert_id=txn, investigated_by="treasury", verdict="suspicious", confidence=0.50)
-        reason = "missing or out-of-order event timestamp; payment quarantined from burst aggregation"
+        reason = ("missing or malformed event timestamp" if ts is None else
+                  "event timestamp is older than the sender watermark by more than the active window")
+        reason += "; payment quarantined from burst aggregation"
         chain.evidence.append(EvidenceItem(source=str(alert.get("source") or "txn_stream"), weight="medium",
                                            signal=reason, raw_data={"timestamp": alert.get("timestamp") or alert.get("event_time")}))
         chain.reasoning.append(ReasoningStep(step=1, action="Treasury timestamp guard", observation=reason,
                                              conclusion="suspicious"))
-        chain.metadata["treasury"] = {"sender": sender, "timestamp_valid": False, "burst": False, "count": 0}
+        chain.metadata["treasury"] = {"sender": sender, "timestamp_valid": False,
+                                      "timestamp_reason": "missing" if ts is None else "out_of_order",
+                                      "burst": False, "count": 0}
         return chain.finalize()
     count, total, n_high, high_total = BOOK.add_detail(sender, ts, amount, txn, _window_s())
     # Only transfers at or above the line count toward the drain burst that the breaker may hold on its own: three
