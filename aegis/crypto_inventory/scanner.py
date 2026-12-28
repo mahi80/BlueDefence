@@ -16,7 +16,7 @@ ALGORITHMS = (
     ("RSA", "public-key-encryption/signature", True, re.compile(r"\bRSA(?:[-_ ]?(?:2048|3072|4096|PSS|OAEP))?\b", re.I)),
     ("ECDSA", "digital-signature", True, re.compile(r"\bECDSA\b|\bsecp(?:256r1|384r1|521r1)\b|\bprime256v1\b", re.I)),
     ("ECDH", "key-agreement", True, re.compile(r"\bECDH\b|\bx25519\b|\bx448\b", re.I)),
-    ("DSA", "digital-signature", True, re.compile(r"\bDSA\b", re.I)),
+    ("DSA", "digital-signature", True, re.compile(r"(?<!ML-)\bDSA\b", re.I)),
     ("DH", "key-agreement", True, re.compile(r"\b(?:Diffie[- ]Hellman|DHE|FFDHE)\b", re.I)),
     ("ML-KEM", "key-encapsulation", False, re.compile(r"\bML[-_ ]?KEM(?:[-_ ]?(?:512|768|1024))?\b", re.I)),
     ("ML-DSA", "digital-signature", False, re.compile(r"\bML[-_ ]?DSA(?:[-_ ]?(?:44|65|87))?\b", re.I)),
