@@ -23,10 +23,10 @@ def main() -> int:
         if not isinstance(asset_context, dict):
             parser.error("--asset-context must contain a JSON object keyed by bom-ref")
     document = prioritise_inventory(document, asset_context)
-    document["dashboard"] = build_dashboard(document)
     if args.tls_host:
         from aegis.crypto_inventory.tls import assess_tls_endpoint
         document["tls_endpoint"] = assess_tls_endpoint(args.tls_host, args.tls_port)
+    document["dashboard"] = build_dashboard(document)
     output = write_cbom(document, args.output)
     print(json.dumps({"output": str(output), **document["summary"], "certificates": len(document["certificates"]), "tls_assessed": bool(args.tls_host)}, indent=2))
     return 0
