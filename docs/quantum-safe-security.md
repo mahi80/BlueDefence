@@ -57,3 +57,31 @@ The inventory preserves algorithm names and parameter sets as observed. It does 
 - Secret/source-line exclusion test.
 - CLI works offline on a local directory.
 - Output explicitly records scanner limitations and requires human review.
+
+## Release 0.2 — implemented additions
+
+- Parse public X.509 certificate metadata from PEM/CRT/CER/DER using the optional `crypto-inventory` extra; no private-key files are opened.
+- Record subject, issuer, serial, SHA-256 fingerprint, public-key family/size and validity dates. This is metadata extraction, not certificate-chain or revocation validation.
+- Optionally perform a normal, certificate-validating TLS client handshake to one operator-specified hostname. No port-range or network discovery is performed.
+- Add transparent 0–100 migration-priority scoring with reasons based on algorithm class, declared exposure, business criticality and confidentiality lifetime.
+
+### Extended commands
+
+```bash
+pip install -e ".[crypto-inventory]"
+python -m aegis.crypto_inventory ./bank-project --output ./artifacts/cbom.json
+python -m aegis.crypto_inventory ./bank-project --tls-host api.bank.example --tls-port 443 --output ./artifacts/cbom.json
+```
+
+The TLS probe is opt-in and contacts only the supplied hostname. The standard Python TLS API does not expose every negotiated group, signature scheme or hybrid key-share detail, so the result must not be represented as a complete PQC/TLS audit.
+
+### Risk scoring model
+
+The score is a transparent triage heuristic, not a cryptographic strength metric or regulatory rating:
+- classical public-key/key-agreement candidate: +35
+- exposure: internet/external +20, partner +15, internal +8, isolated +2, unknown +5
+- business criticality: critical +20, high +15, medium +8, low +2, unknown +5
+- confidentiality lifetime: 10y+ +15, 5–10y +12, 1–5y +7, under 1y +2, unknown +5
+- score capped at 100; ACT NOW ≥75, ACT ≥55, SCHEDULE ≥35, otherwise MONITOR.
+
+The CLI currently uses unknown/default asset context unless a future integration supplies verified owner metadata. Do not interpret its default score as a bank-specific risk assessment.
