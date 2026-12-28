@@ -20,6 +20,15 @@ waiting (``aegis/agents/response/breaker.py``, ``AEGIS_OUTFLOW_BREAKER``, shadow
 other hold waits for a human, as ``hold`` always has. A transfer to a known beneficiary, or under the
 threshold, is not this path's — the transaction specialist keeps it.
 
+Event-time rules (single-process ledger, in memory only): transfers are ordered by their own event
+timestamp, never arrival time. An event with a missing/malformed timestamp, one dated further ahead
+than ``AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S`` (default 86400 s), or one more than one active window behind
+the sender's newest event is **quarantined**: it never enters the burst ledger, never raises a burst or
+``outflow_breaker``, and still produces a human-held ``hold`` on ``txn:<id>``. Transaction ids are
+deduplicated for 24 h of event time and duplicates never advance the watermark or expire state. The
+ledger is bounded per sender (high-value, split-size and seen-id tables) and senders are capped by
+``AEGIS_OUTFLOW_MAX_SENDERS`` (default 100000); state is not shared across processes or restarts.
+
 Treasury senders: ``AEGIS_TREASURY_ACCOUNTS`` (comma-separated ids or prefixes) plus any account id
 containing TREASURY, NOSTRO, VOSTRO or SETTLEMENT; a sending user id starting ``svc_`` is a service
 identity and counts the same.
@@ -27,10 +36,11 @@ identity and counts the same.
 
 from __future__ import annotations
 
+import heapq
 import os
 import threading
-from collections import OrderedDict
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from typing import Any
 
 from ..shared.bounded import BoundedDict
@@ -118,57 +128,141 @@ def is_new_beneficiary(alert: dict) -> bool:
     return _beneficiary_known(alert) is not True
 
 
+def _wall_now() -> float:
+    """Wall clock used only for the gross future-timestamp guard; tests may monkeypatch it."""
+    return time.time()
+
+
+def _max_future_skew_s() -> float:
+    raw = os.environ.get("AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S")
+    val = _num(raw) if raw is not None else None
+    return val if val is not None and val >= 0 else 86400.0
+
+
 def _ts(alert: dict) -> float | None:
     """Return authoritative event time; missing or malformed timestamps are never replaced by arrival time."""
     for k in ("timestamp", "event_time", "@timestamp"):
         v = alert.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            return float(v)
+            f = float(v)
+            if f == f and f not in (float("inf"), float("-inf")):
+                return f
+            continue
         if isinstance(v, str) and v.strip():
             try:
                 parsed = datetime.fromisoformat(v.strip().replace("Z", "+00:00"))
-                if parsed.tzinfo is None:
-                    from datetime import timezone
-                    parsed = parsed.replace(tzinfo=timezone.utc)
-                return parsed.timestamp()
             except ValueError:
                 continue
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+    return None
+
+
+def _ts_problem(ts: float | None) -> str | None:
+    """Why an event time cannot enter the burst ledger, or None when usable.
+
+    A grossly future-dated event would otherwise raise the sender watermark past later legitimate events
+    and quarantine the whole stream; ``AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S`` (default 86400 s) bounds that.
+    """
+    if ts is None:
+        return "missing"
+    if ts > _wall_now() + _max_future_skew_s():
+        return "future_skew"
     return None
 
 
 class _Ledger:
     """One sender's window: high-value and split-size transfers kept apart, so a payout run of thousands of small
     transfers cannot evict the high-value ones (a 1,000-entry deque did: a 3 x INR 2 crore drain with a 1,098-payout
-    run between the transfers read as no burst — review round 5 Y5-5)."""
+    run between the transfers read as no burst — review round 5 Y5-5).
 
-    __slots__ = ("high", "small", "small_total", "split_alert_txn", "split_alerted_at", "seen", "max_event_ts")
+    Each table is a dict keyed by transaction id with a parallel min-heap on event time, so expiry and bounded
+    eviction are O(log n) amortised instead of rebuilding/sorting the whole ledger on every event. Lazy heap
+    entries are validated against the dict value (``ts`` must match) before deletion."""
+
+    __slots__ = ("high", "small", "small_total", "split_alert_txn", "split_alerted_at", "seen", "max_event_ts",
+                 "_high_heap", "_small_heap", "_seen_heap")
 
     def __init__(self) -> None:
-        self.high: OrderedDict[str, tuple[float, float]] = OrderedDict()     # txn id -> (ts, amount), oldest first
-        self.small: OrderedDict[str, tuple[float, float]] = OrderedDict()
+        self.high: dict[str, tuple[float, float]] = {}     # txn id -> (event ts, amount)
+        self.small: dict[str, tuple[float, float]] = {}
         self.small_total = 0.0
         self.split_alerted_at: float | None = None   # when this window's split total last raised a chain
         self.split_alert_txn = ""                     # the transfer that raised it (re-evaluating it says True again)
-        self.seen: OrderedDict[str, float] = OrderedDict()  # dedupe retention is independent of the active burst window
+        self.seen: dict[str, float] = {}             # dedupe retention is independent of the active burst window
         self.max_event_ts: float | None = None
+        self._high_heap: list[tuple[float, str]] = []
+        self._small_heap: list[tuple[float, str]] = []
+        self._seen_heap: list[tuple[float, str]] = []
+
+    def _evict_expired(self, table: dict[str, tuple[float, float]], heap: list[tuple[float, str]],
+                       cutoff: float, *, track_small: bool) -> None:
+        while heap and heap[0][0] < cutoff:
+            stale_ts, tid = heapq.heappop(heap)
+            cur = table.get(tid)
+            if cur is not None and cur[0] == stale_ts:
+                del table[tid]
+                if track_small:
+                    self.small_total -= cur[1]
+        if track_small and self.small_total < 0:
+            self.small_total = 0.0
+
+    def _evict_over_cap(self, table: dict[str, tuple[float, float]], heap: list[tuple[float, str]],
+                        cap: int, *, track_small: bool) -> None:
+        while len(table) > cap and heap:
+            stale_ts, tid = heapq.heappop(heap)
+            cur = table.get(tid)
+            if cur is not None and cur[0] == stale_ts:
+                del table[tid]
+                if track_small:
+                    self.small_total -= cur[1]
+        if track_small and self.small_total < 0:
+            self.small_total = 0.0
 
     def expire(self, now: float, window: float) -> None:
         """Evict by event time, not insertion order; late records cannot pin expired entries."""
         cutoff = now - window
-        self.high = OrderedDict((k, v) for k, v in self.high.items() if v[0] >= cutoff)
-        self.small = OrderedDict((k, v) for k, v in self.small.items() if v[0] >= cutoff)
-        self.small_total = sum(amount for _, amount in self.small.values())
-        # Retain transaction identities for 24h even after they leave the burst window.
-        dedupe_cutoff = now - 86400.0
-        self.seen = OrderedDict((k, ts) for k, ts in self.seen.items() if ts >= dedupe_cutoff)
+        self._evict_expired(self.high, self._high_heap, cutoff, track_small=False)
+        self._evict_expired(self.small, self._small_heap, cutoff, track_small=True)
+        # Retain transaction identities for 24h of event time even after they leave the burst window.
+        dedupe_cutoff = now - _SEEN_TTL_S
+        while self._seen_heap and self._seen_heap[0][0] < dedupe_cutoff:
+            seen_ts, tid = heapq.heappop(self._seen_heap)
+            if self.seen.get(tid) == seen_ts:
+                del self.seen[tid]
         if self.split_alerted_at is not None and self.split_alerted_at < cutoff:
             self.split_alerted_at = None
+
+    def remember(self, txn_id: str, ts: float) -> None:
+        self.seen[txn_id] = ts
+        heapq.heappush(self._seen_heap, (ts, txn_id))
+        while len(self.seen) > _MAX_SEEN and self._seen_heap:
+            seen_ts, tid = heapq.heappop(self._seen_heap)
+            if self.seen.get(tid) == seen_ts:
+                del self.seen[tid]
+
+    def record(self, txn_id: str, ts: float, amount: float, line: float) -> None:
+        if amount >= line:
+            self.high[txn_id] = (ts, amount)
+            heapq.heappush(self._high_heap, (ts, txn_id))
+            self._evict_over_cap(self.high, self._high_heap, _MAX_HIGH, track_small=False)
+        else:
+            old = self.small.get(txn_id)
+            if old is not None:
+                self.small_total -= old[1]
+            self.small[txn_id] = (ts, amount)
+            self.small_total += amount
+            heapq.heappush(self._small_heap, (ts, txn_id))
+            self._evict_over_cap(self.small, self._small_heap, _MAX_SMALL, track_small=True)
 
     def empty(self) -> bool:
         return not self.high and not self.small and not self.seen
 
 
 _MAX_HIGH, _MAX_SMALL = 1000, 50_000
+_MAX_SEEN = 100_000
+_SEEN_TTL_S = 86400.0
 
 
 class _OutflowBook:
@@ -194,45 +288,44 @@ class _OutflowBook:
         return n, total
 
     def is_stale(self, sender: str, ts: float, window: float) -> bool:
-        """Reject an event arriving more than one active window behind the sender watermark."""
+        """True when an event is more than one active window behind the sender watermark."""
         with self._lock:
             led = self._by_sender.get(sender)
             return bool(led and led.max_event_ts is not None and ts < led.max_event_ts - window)
 
-    def add_detail(self, sender: str, ts: float, amount: float, txn_id: str, window: float
-                   ) -> tuple[int, float, int, float]:
-        """(transfers, total, high-value transfers, high-value total) in the event-time window."""
+    def observe(self, sender: str, ts: float, amount: float, txn_id: str, window: float
+                ) -> tuple[str, int, float, int, float]:
+        """Atomically record a transfer and return ``(status, transfers, total, high_transfers, high_total)``.
+
+        ``status`` is ``"stale"`` when ``ts`` is more than one active window behind the sender's event-time
+        watermark; a stale event never touches ledger state. A duplicate transaction id also never touches state
+        (it does not advance the watermark or expire entries). Both decisions happen under one lock so a chain
+        cannot observe a stale check and then record against a newer concurrent event."""
         line = high_value_inr()
         with self._lock:
             led = self._ledger(sender)
             if led.max_event_ts is not None and ts < led.max_event_ts - window:
-                return (0, 0.0, 0, 0.0)
-            newest = max(ts, led.max_event_ts if led.max_event_ts is not None else ts)
-            led.max_event_ts = newest
-            led.expire(newest, window)
-            if txn_id not in led.seen:
-                led.seen[txn_id] = ts
-                while len(led.seen) > 100_000:
-                    led.seen.popitem(last=False)
-                if amount >= line:
-                    led.high[txn_id] = (ts, amount)
-                else:
-                    led.small[txn_id] = (ts, amount)
-                    led.small_total += amount
-                while len(led.high) > _MAX_HIGH:
-                    led.high.popitem(last=False)
-                while len(led.small) > _MAX_SMALL:
-                    _, (_, a) = led.small.popitem(last=False)
-                    led.small_total -= a
-                # Keep bounded eviction order aligned with event time even when records arrive out of order.
-                led.high = OrderedDict(sorted(led.high.items(), key=lambda item: item[1][0]))
-                led.small = OrderedDict(sorted(led.small.items(), key=lambda item: item[1][0]))
+                return "stale", 0, 0.0, 0, 0.0
+            # A seen-id entry can expire before an active entry when the configured window exceeds the 24 h
+            # dedupe retention; table membership keeps that active transaction deduplicated too.
+            if txn_id not in led.seen and txn_id not in led.high and txn_id not in led.small:
+                if led.max_event_ts is None or ts > led.max_event_ts:
+                    led.max_event_ts = ts
+                led.expire(led.max_event_ts, window)
+                led.remember(txn_id, ts)
+                led.record(txn_id, ts, amount, line)
             high_total = sum(a for _, a in led.high.values())
             n, total = len(led.high) + len(led.small), high_total + max(0.0, led.small_total)
-            out = (n, total, len(led.high), high_total)
+            out = ("ok", n, total, len(led.high), high_total)
             if led.empty():
                 self._by_sender.pop(sender, None)
             return out
+
+    def add_detail(self, sender: str, ts: float, amount: float, txn_id: str, window: float
+                   ) -> tuple[int, float, int, float]:
+        """(transfers, total, high-value transfers, high-value total) in the event-time window."""
+        _status, n, total, n_high, high_total = self.observe(sender, ts, amount, txn_id, window)
+        return n, total, n_high, high_total
 
     def claim_split_alert(self, sender: str, ts: float, window: float, txn: str = "") -> bool:
         """True the first time in a window that the split total raises a chain for ``sender``; False after. A
@@ -291,20 +384,55 @@ def is_treasury_outflow(alert: dict) -> bool:
     if not is_new_beneficiary(alert):
         return False
     ts = _ts(alert)
-    if ts is None:
+    if ts is None or _ts_problem(ts) is not None:
         return True  # route candidate to the timestamp-quarantine chain; never silently drop it
-    sender = _sender(alert)
-    if BOOK.is_stale(sender, ts, _window_s()):
-        return True  # route stale candidate to the timestamp-quarantine chain
     if amount >= high_value_inr():
         return True
-    _n, total = BOOK.add(sender, ts, amount, _txn_id(alert), _window_s())
+    sender = _sender(alert)
+    window = _window_s()
+    txn = _txn_id(alert)
+    status, _n, total, _nh, _th = BOOK.observe(sender, ts, amount, txn, window)
+    if status == "stale":
+        return True  # route stale candidate to the timestamp-quarantine chain
     # once per window per sender: the split total crossing the line is one finding, not one per later transfer
-    return total >= high_value_inr() and BOOK.claim_split_alert(sender, ts, _window_s(), _txn_id(alert))
+    return total >= high_value_inr() and BOOK.claim_split_alert(sender, ts, window, txn)
 
 
 def _crore(inr: float) -> str:
     return f"INR {inr / 1e7:,.1f} crore"
+
+
+def _quarantine_chain(alert: dict, *, sender: str, txn: str, treasury: bool, amount: float, reason: str
+                      ) -> EvidenceChain:
+    """A timestamp-invalid candidate is still a high-value new-beneficiary transfer: hold it for a human and keep it
+    out of burst aggregation. It never recommends an unattended action or sets ``outflow_breaker``."""
+    conf = 0.85 if treasury else 0.75
+    why = {
+        "missing": "missing or malformed event timestamp",
+        "future_skew": "event timestamp is further in the future than the allowed clock skew",
+        "out_of_order": "event timestamp is older than the sender watermark by more than the active window",
+    }.get(reason, "invalid event timestamp")
+    why += "; payment held for human review and quarantined from burst aggregation"
+    chain = EvidenceChain(alert_id=txn, investigated_by="treasury", verdict="suspicious", confidence=conf)
+    chain.evidence.append(EvidenceItem(
+        source=str(alert.get("source") or "txn_stream"), weight="high",
+        signal=f"{_crore(amount)} from {sender} to new beneficiary {alert.get('beneficiary_account', '?')} — {why}",
+        raw_data={"amount_inr": amount, "sender": sender, "beneficiary": alert.get("beneficiary_account"),
+                  "rail": alert.get("rail"), "treasury_sender": treasury,
+                  "timestamp": alert.get("timestamp") or alert.get("event_time") or alert.get("@timestamp")}))
+    chain.reasoning.append(ReasoningStep(step=1, action="Outflow guard timestamp quarantine", observation=why,
+                                         conclusion="suspicious"))
+    chain.recommended_actions.append(RecommendedAction(
+        action_type="hold", target=f"txn:{txn}", requires_hitl=True, confidence=conf,
+        reasoning=("Hold this transfer pending a call-back to a known contact; it cannot be burst-aggregated until "
+                   "a valid event timestamp is available")))
+    chain.recommended_actions.append(RecommendedAction(
+        action_type="escalate_to_fraud_team", target=sender, requires_hitl=True, confidence=conf,
+        reasoning="Verify the new beneficiary and event timestamp out of band before release"))
+    chain.metadata["treasury"] = {"sender": sender, "treasury_sender": treasury, "timestamp_valid": False,
+                                  "timestamp_reason": reason, "burst": False, "count": 0, "window_s": _window_s(),
+                                  "total_inr": 0.0, "offshore": False}
+    return chain.finalize()
 
 
 def treasury_outflow_chain(alert: dict) -> EvidenceChain:
@@ -312,28 +440,22 @@ def treasury_outflow_chain(alert: dict) -> EvidenceChain:
     sender, txn = _sender(alert), _txn_id(alert)
     treasury = is_treasury_sender(alert)
     ts = _ts(alert)
-    stale = ts is not None and BOOK.is_stale(sender, ts, _window_s())
-    if ts is None or stale:
-        chain = EvidenceChain(alert_id=txn, investigated_by="treasury", verdict="suspicious", confidence=0.50)
-        reason = ("missing or malformed event timestamp" if ts is None else
-                  "event timestamp is older than the sender watermark by more than the active window")
-        reason += "; payment quarantined from burst aggregation"
-        chain.evidence.append(EvidenceItem(source=str(alert.get("source") or "txn_stream"), weight="medium",
-                                           signal=reason, raw_data={"timestamp": alert.get("timestamp") or alert.get("event_time")}))
-        chain.reasoning.append(ReasoningStep(step=1, action="Treasury timestamp guard", observation=reason,
-                                             conclusion="suspicious"))
-        chain.metadata["treasury"] = {"sender": sender, "timestamp_valid": False,
-                                      "timestamp_reason": "missing" if ts is None else "out_of_order",
-                                      "burst": False, "count": 0}
-        return chain.finalize()
-    count, total, n_high, high_total = BOOK.add_detail(sender, ts, amount, txn, _window_s())
+    problem = _ts_problem(ts)
+    if ts is None or problem is not None:
+        return _quarantine_chain(alert, sender=sender, txn=txn, treasury=treasury, amount=amount,
+                                 reason=problem or "missing")
+    window = _window_s()
+    status, count, total, n_high, high_total = BOOK.observe(sender, ts, amount, txn, window)
+    if status == "stale":
+        return _quarantine_chain(alert, sender=sender, txn=txn, treasury=treasury, amount=amount,
+                                 reason="out_of_order")
     # Only transfers at or above the line count toward the drain burst that the breaker may hold on its own: three
     # ordinary INR 34 lakh supplier payments are not a drain (review round 4 S4-1). Splits below the line still
     # raise a human-held chain once they add up to the line.
     burst = n_high >= _burst_n() and high_total >= high_value_inr()
     s_geo, b_geo = str(alert.get("sender_geo") or ""), str(alert.get("beneficiary_geo") or "")
     offshore = bool(s_geo and b_geo and s_geo != b_geo)
-    window_min = _window_s() / 60
+    window_min = window / 60
 
     if burst:
         verdict, conf = "malicious", 0.95

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from aegis.eval.banking_scenario import _canonical_alert, run_scenario
+from aegis.eval.banking_scenario import DEFAULT_SCENARIO, _canonical_alert, run_scenario
 
 
 def test_scenario_runner_does_not_claim_detector_execution():
@@ -112,3 +112,64 @@ def test_runner_can_write_json_report(tmp_path):
     report = json.loads(output.read_text(encoding="utf-8"))
     assert report["detectors_executed"] is False
     assert report["summary"]["detected_stages"] == 0
+
+
+def test_scenario_fixture_is_structurally_valid_and_ordered():
+    report = run_scenario()
+    assert report["fixture_valid"] is True
+    assert report["summary"]["contract_check_stages"] == report["summary"]["total_stages"] == 8
+    assert report["summary"]["stages_with_issues"] == 0
+    assert all(not stage["field_issues"] for stage in report["stages"])
+
+    scenario = json.loads(DEFAULT_SCENARIO.read_text(encoding="utf-8"))
+    stages = scenario["stages"]
+    timestamps = [stage["timestamp"] for stage in stages]
+    assert timestamps == sorted(timestamps) and len(set(timestamps)) == len(timestamps)
+    by_id = {stage["id"]: stage for stage in stages}
+    assert by_id["S4"]["expected"]["verdict"] == "suspicious"
+    assert by_id["S5"]["expected"]["verdict"] == "suspicious"
+    assert by_id["S5B"]["expected"]["verdict"] == "malicious"
+    assert "outbound hold" not in by_id["S5"]["expected"]["handling"].lower()
+    assert by_id["S6"]["event"]["requested_action"] == "hold outbound:TREASURY-SYN-01"
+    assert by_id["S7"]["event"]["target"] == "outbound:TREASURY-SYN-01"
+    payments = [stage for stage in stages if stage["event_type"] == "payment.initiated"]
+    assert [stage["event"]["sender_account"] for stage in payments] == ["TREASURY-SYN-01"] * 3
+
+
+def test_runner_reports_structural_issues_without_claiming_detection(tmp_path):
+    fixture = {
+        "scenario_id": "BAD-FIXTURE",
+        "stages": [
+            {"id": "S1", "source": "x", "event_type": "y", "timestamp": "not-a-time", "event": {}},
+            "not-an-object",
+        ],
+    }
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps(fixture), encoding="utf-8")
+    report = run_scenario(path)
+    assert report["fixture_valid"] is False
+    assert report["detectors_executed"] is False and report["live_enforcement"] is False
+    assert report["summary"]["contract_check_stages"] == 2
+    assert report["summary"]["stages_with_issues"] == 2
+    assert report["summary"]["detected_stages"] == 0
+    assert report["summary"]["final_payment_verdict"] is None
+    assert all(
+        stage["evaluation"] == "contract_check_only"
+        and stage["verdict"] == "not_evaluated"
+        and stage["detected"] is False
+        for stage in report["stages"]
+    )
+    assert "timestamp is not ISO-8601" in report["stages"][0]["field_issues"]
+    assert "missing or invalid event object" in report["stages"][0]["field_issues"]
+    assert "stage is not an object" in report["stages"][1]["field_issues"]
+
+
+def test_canonical_alert_prefers_event_timestamp_and_does_not_mutate_stage():
+    stage = {
+        "timestamp": "2026-01-12T09:00:00Z",
+        "event": {"alert_id": "A", "timestamp": "2026-01-12T08:59:00Z"},
+    }
+    snapshot = json.loads(json.dumps(stage))
+    alert = _canonical_alert(stage)
+    assert alert["timestamp"] == "2026-01-12T08:59:00Z"
+    assert stage == snapshot

@@ -115,7 +115,7 @@
       "expected": {
         "signal": "second high-value transfer to a new beneficiary; below the configured three-transfer burst threshold",
         "verdict": "suspicious",
-        "handling": "outbound hold proposal, approval/dual-control and audit receipt"
+        "handling": "transaction hold proposal requiring human approval; burst threshold not yet reached"
       }
     },
     {
@@ -138,7 +138,7 @@
       "expected": {
         "signal": "third high-value transfer to a new beneficiary inside configured window",
         "verdict": "malicious",
-        "handling": "outbound hold proposal; approval/dual-control and audit receipt"
+        "handling": "outbound hold proposal (unattended only when the outflow breaker is live; shadow by default), approval/dual-control and audit receipt"
       }
     },
     {

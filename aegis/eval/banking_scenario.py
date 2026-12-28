@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,36 +24,70 @@ def _canonical_alert(stage: dict[str, Any]) -> dict[str, Any]:
     return event
 
 
+def _stage_issues(stage: Any) -> list[str]:
+    """Structural contract checks only; never a detection verdict."""
+    if not isinstance(stage, dict):
+        return ["stage is not an object"]
+    issues: list[str] = []
+    for key in ("id", "source", "event_type", "timestamp"):
+        value = stage.get(key)
+        if not isinstance(value, str) or not value.strip():
+            issues.append(f"missing or invalid {key}")
+    ts = stage.get("timestamp")
+    if isinstance(ts, str) and ts.strip():
+        try:
+            datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+        except ValueError:
+            issues.append("timestamp is not ISO-8601")
+    event = stage.get("event")
+    if not isinstance(event, dict) or not event:
+        issues.append("missing or invalid event object")
+    return issues
+
+
 def run_scenario(path: Path = DEFAULT_SCENARIO) -> dict[str, Any]:
     scenario = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(scenario, dict):
+        raise ValueError("banking scenario fixture must be a JSON object")
+    raw_stages = scenario.get("stages")
+    fixture_issues: list[str] = []
+    if not isinstance(raw_stages, list):
+        fixture_issues.append("stages is not a list")
+        raw_stages = []
     evaluated = []
-    for stage in scenario.get("stages", []):
-        event = _canonical_alert(stage)
+    for stage in raw_stages:
+        event = _canonical_alert(stage) if isinstance(stage, dict) else {}
+        issues = _stage_issues(stage)
         evaluated.append({
-            "stage_id": stage.get("id"),
-            "name": stage.get("name"),
-            "source": stage.get("source"),
-            "event_type": stage.get("event_type"),
+            "stage_id": stage.get("id") if isinstance(stage, dict) else None,
+            "name": stage.get("name") if isinstance(stage, dict) else None,
+            "source": stage.get("source") if isinstance(stage, dict) else None,
+            "event_type": stage.get("event_type") if isinstance(stage, dict) else None,
             "evaluation": "contract_check_only",
+            "field_issues": issues,
             "detected": False,
             "verdict": "not_evaluated",
             "event_fields": event,
         })
+    stages_with_issues = sum(1 for row in evaluated if row["field_issues"])
     return {
         "scenario_id": scenario.get("scenario_id"),
         "classification": scenario.get("classification"),
         "disclaimer": scenario.get("disclaimer"),
         "execution_mode": "fixture_contract_check_only",
+        "fixture_valid": not fixture_issues and stages_with_issues == 0,
+        "fixture_issues": fixture_issues,
         "detectors_executed": False,
         "live_enforcement": False,
         "stages": evaluated,
         "summary": {
             "total_stages": len(evaluated),
             "payment_stages": sum(r.get("event_type") == "payment.initiated" for r in evaluated),
+            "contract_check_stages": len(evaluated),
+            "stages_with_issues": stages_with_issues,
             "detected_stages": 0,
             "treasury_matches": 0,
             "final_payment_verdict": None,
-            "context_only_stages": len(evaluated),
             "detectors_executed": False,
             "production_connectors_invoked": False,
             "live_enforcement": False,

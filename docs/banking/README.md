@@ -72,7 +72,7 @@ Suggested pilot measures (agree thresholds with the bank before day one): confir
 
 ## Fixture runner scope
 
-The scenario runner is deliberately limited to a fixture contract check. It preserves the scenario's event fields and promotes a stage timestamp when the event itself has none. It does not invoke detectors, Orchestrator.handle, audit sealing, contracts.gate, autonomy/breaker, HITL or connectors. It must not be described as a detection exercise or end-to-end correlation.
+The scenario runner is deliberately limited to a fixture contract check. It validates that each stage is structurally readable (id, source, event_type, ISO-8601 timestamp, non-empty event object), records any `field_issues`, and preserves the scenario's event fields while promoting a stage timestamp only when the event itself has none. It does not evaluate the fixture's `expected` blocks and does not invoke detectors, Orchestrator.handle, audit sealing, contracts.gate, autonomy/breaker, HITL or connectors. It must not be described as a detection exercise or end-to-end correlation.
 
 ## Run the fixture contract check
 
@@ -82,9 +82,16 @@ From the repository root:
 python -m aegis.eval.banking_scenario
 ```
 
-The report labels every stage `contract_check_only`, reports zero detections, and makes no detector-performance claim. The API object-walk detector has separate unit coverage using synthetic request records and no ownership source.
+The report labels every stage `contract_check_only`, sets `fixture_valid` from the structural checks, reports zero detections and `final_payment_verdict: null`, and makes no detector-performance claim. The API object-walk detector has separate unit coverage using synthetic request records and no ownership source.
 
 The treasury outflow ledger is in-process and single-process only. Its bounded state is not shared across workers or hosts; do not run multiple independent workers as if they shared a consistent burst view. A production deployment needs an authoritative stream partitioning and shared idempotency/watermark design validated with the bank.
+
+Ledger event-time policy (implemented and regression-tested in `aegis/agents/orchestrator/treasury.py`):
+
+- Burst aggregation uses each transfer's own event timestamp, never arrival time. Missing or malformed timestamps are not replaced with wall-clock time.
+- An event more than one active window (`AEGIS_OUTFLOW_WINDOW_S`, default 1800 s) behind the sender's newest event, dated beyond `AEGIS_OUTFLOW_MAX_FUTURE_SKEW_S` (default 86400 s) ahead of wall clock, or missing/malformed is quarantined: it never enters the burst ledger, never raises a burst or `outflow_breaker`, and still produces a human-held `hold` on `txn:<id>` plus `escalate_to_fraud_team`.
+- Transaction ids are deduplicated for 24 h of event time; duplicate ids never advance the watermark or expire state, and stale/replayed events cannot re-enter an expired window.
+- State is bounded per sender (high-value, split-size and seen-id tables) and by `AEGIS_OUTFLOW_MAX_SENDERS` (default 100000), with event-time expiry and eviction. A sender evicted from the bounded book loses its local history; dedupe retention and skew assumptions must be re-validated against the bank's payment stream.
 
 ## Run the deterministic regression
 
