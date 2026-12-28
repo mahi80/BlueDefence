@@ -53,6 +53,7 @@ cadence. Full technical detail: [`aegis/README.md`](aegis/README.md).
 | **QSS management reporting** | operator-supplied application exposure, criticality and data-retention context | machine-readable dashboard KPIs, priority/algorithm distributions and explainable top migration candidates |
 | **QSS application ownership** | application IDs, business/technical owners, vendor/HSM dependencies and migration status mapped to CBOM findings | application-level migration register with ownership coverage and explicit unassigned findings |
 | **QSS migration planner** | classical crypto candidates plus application and dependency context | planning-only PQC work packages, FIPS 203/204/205 candidate families, test/approval gates and rollback requirements; no automatic production changes |
+| **QSS migration governance** | work-package ID, change ticket, test/rollback evidence and authenticated caller identity | two-person security/business approval, HMAC hash-chain ledger and optional AEGIS AuditLog mirroring; approval never executes migration |
 
 ## Architecture
 
