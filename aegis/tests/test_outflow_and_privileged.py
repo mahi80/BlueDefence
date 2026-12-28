@@ -360,6 +360,120 @@ def test_extreme_iso_dates_are_quarantined_without_raising(ts):
     assert meta["burst"] is False and meta["count"] == 0 and not chain.metadata.get("outflow_breaker")
 
 
+def test_timestamp_helpers_reject_booleans_numeric_strings_and_nonfinite_values_directly():
+    assert treasury._numeric_ts(True)[0] is None
+    assert treasury._numeric_ts(False)[0] is None
+    assert treasury._numeric_ts("1790000000")[0] is None
+    assert treasury._numeric_ts(float("nan"))[0] is None
+    assert treasury._numeric_ts(float("inf"))[0] is None
+    assert treasury._numeric_ts(float("-inf"))[0] is None
+    assert treasury._iso_ts(1790000000)[0] is None
+    assert treasury._ts_problem(True) == "invalid_timestamp"
+    assert treasury._ts_problem(-1.0) == "invalid_timestamp"
+    assert treasury._ts_problem(float("nan")) == "invalid_timestamp"
+    assert treasury._ts_problem(float("inf")) == "invalid_timestamp"
+    assert treasury._parse_ts(None) == (None, "missing")
+    assert treasury._parse_ts({"timestamp": "1790000000"}) == (None, "missing")
+
+
+def test_numeric_timestamp_unit_boundaries_are_explicit():
+    assert treasury._numeric_ts(0) == (0.0, None)
+    assert treasury._numeric_ts(-0.0) == (0.0, None)
+    assert treasury._numeric_ts(99_999_999_999) == (99_999_999_999.0, None)
+    assert treasury._numeric_ts(100_000_000_000) == (100_000_000.0, None)
+    assert treasury._numeric_ts(99_999_999_999_999) == (pytest.approx(99_999_999_999.999), None)
+    assert treasury._numeric_ts(100_000_000_000_000) == (None, "timestamp_unit")
+    # Numeric magnitudes in [1e11, 1e14) are milliseconds by contract, including the seconds-form max epoch.
+    assert treasury._numeric_ts(treasury._MAX_EPOCH_S) == (pytest.approx(treasury._MAX_EPOCH_S / 1000.0), None)
+    assert treasury._numeric_ts(treasury._MAX_EPOCH_S * 1000) == (None, "timestamp_unit")
+    assert treasury._numeric_ts(-1) == (None, "invalid_timestamp")
+
+
+@pytest.mark.parametrize("bad", [
+    "2026-10-29T20:05:00+05:75",
+    "2026-10-29T20:05:00+0560",
+    "2026-10-29T20:05:00+05:30:99",
+])
+def test_invalid_timezone_offsets_are_rejected_not_silently_normalized(bad):
+    assert treasury._parse_ts({"timestamp": bad}) == (None, "missing")
+    event = _txn(1, minute=5) | {"timestamp": bad}
+    assert is_treasury_outflow(event) is True
+    chain = treasury_outflow_chain(event)
+    meta = chain.metadata["treasury"]
+    assert meta["timestamp_valid"] is False and meta["timestamp_reason"] == "missing"
+    assert meta["burst"] is False and meta["count"] == 0 and not chain.metadata.get("outflow_breaker")
+    hold = next(a for a in chain.recommended_actions if a.action_type == "hold")
+    assert hold.requires_hitl is True
+
+
+def test_year_9999_utc_boundary_is_supported_and_past_it_is_rejected():
+    assert treasury._iso_ts("9999-12-31T23:59:59+00:00") == (treasury._MAX_EPOCH_S, None)
+    assert treasury._iso_ts("9999-12-31T23:59:59+05:30")[1] is None
+    assert treasury._iso_ts("9999-12-31T23:59:59-00:01") == (None, "invalid_timestamp")
+    assert treasury._iso_ts("0001-01-01T00:00:00+00:00") == (None, "invalid_timestamp")
+
+
+def test_multiple_timestamp_fields_use_a_later_valid_value_after_an_invalid_first():
+    valid = treasury._parse_ts({"event_time": "2026-10-29T20:00:00Z"})
+    assert valid[1] is None
+    assert treasury._parse_ts({
+        "timestamp": "not-a-timestamp",
+        "event_time": "2026-10-29T20:00:00Z",
+    }) == valid
+    assert treasury._parse_ts({
+        "timestamp": "2026-10-29T20:00:00",
+        "event_time": "2026-10-29T20:00:00Z",
+    }) == valid
+    assert treasury._parse_ts({
+        "timestamp": True,
+        "event_time": float("nan"),
+        "@timestamp": "2026-10-29T20:00:00Z",
+    }) == valid
+    assert treasury._parse_ts({}) == (None, "missing")
+
+
+@pytest.mark.parametrize("first,second", [
+    ({"user_id": "u|ACC", "sender_account": "S"}, {"user_id": "u", "sender_account": "ACC|S"}),
+    ({"beneficiary_account": "B|N", "beneficiary": "Name"},
+     {"beneficiary_account": "B", "beneficiary": "N|Name"}),
+    ({"rail": "SWIFT|UTR", "utr": "U1"}, {"rail": "SWIFT", "utr": "UTR|U1"}),
+])
+def test_id_less_digest_does_not_collide_when_fields_contain_delimiter(first, second):
+    base = {
+        "amount_inr": 4e9,
+        "timestamp": "2026-10-29T20:00:00Z",
+        "beneficiary_account": "ACC-NEW-1",
+        "beneficiary": "New Payee",
+        "rail": "SWIFT",
+        "utr": "",
+        "reference": "",
+    }
+    a = base | first
+    b = base | second
+    assert treasury._txn_id(a) != treasury._txn_id(b)
+
+
+def test_id_less_digest_is_stable_for_missing_or_malformed_optional_fields():
+    base = {"amount_inr": 4e9, "timestamp": "2026-10-29T20:00:00Z",
+            "user_id": "svc_payments_signer", "sender_account": "ACC-TREASURY-NOSTRO-01",
+            "beneficiary_account": "ACC-NEW-1", "rail": "SWIFT"}
+    explicit_none = base | {"beneficiary": None, "utr": None, "reference": None,
+                            "id": None, "transaction_id": {"malformed": True}}
+    missing = dict(base)
+    missing["id"] = ["not", "a", "scalar"]
+    assert treasury._txn_id(explicit_none) == treasury._txn_id(missing)
+    assert treasury._txn_id(base | {"reference": {"b": 2, "a": 1}}) == treasury._txn_id(base | {"reference": {"a": 1, "b": 2}})
+    assert treasury._txn_id(explicit_none).startswith("anon-")
+
+
+def test_explicit_scalar_ids_still_win_over_the_digest_and_malformed_ids_are_skipped():
+    event = _txn(1, minute=0)
+    assert treasury._txn_id(event) == "T1"
+    assert treasury._txn_id(event | {"id": True, "utr": "UTR-77"}) == "UTR-77"
+    assert treasury._txn_id(event | {"id": {"not": "scalar"}, "utr": 12345}) == "12345"
+    assert treasury._txn_id(event | {"id": ["not", "scalar"], "utr": float("nan"), "reference": "REF-9"}) == "REF-9"
+
+
 def test_future_dated_event_is_quarantined_and_cannot_poison_watermark(monkeypatch):
     monkeypatch.setattr(treasury, "_wall_now", lambda: 1_000_000.0)
     future = treasury_outflow_chain(_at_epoch(1, 1_086_401))        # > default 86400 s skew ahead

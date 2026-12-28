@@ -9,11 +9,26 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 DEFAULT_SCENARIO = Path(__file__).resolve().parents[2] / "docs" / "banking" / "axis_style_synthetic_scenario.json"
+_MAX_EPOCH_S = 253402300799.0  # 9999-12-31T23:59:59Z
+_OFFSET_RE = re.compile(r"([+-])([0-9]{2}):?([0-9]{2})(?::?([0-9]{2}))?$")
+
+
+def _valid_offset_suffix(value: str) -> bool:
+    """Reject malformed numeric offsets that ``fromisoformat`` would silently normalize (e.g. +05:75)."""
+    if value.endswith(("Z", "z")):
+        return True
+    match = _OFFSET_RE.search(value)
+    if match is None:
+        return True
+    hours, minutes, seconds = int(match.group(2)), int(match.group(3)), match.group(4)
+    return hours < 24 and minutes < 60 and (seconds is None or int(seconds) < 60)
 
 
 def _canonical_alert(stage: dict[str, Any]) -> dict[str, Any]:
@@ -24,24 +39,59 @@ def _canonical_alert(stage: dict[str, Any]) -> dict[str, Any]:
     return event
 
 
+def _timestamp_issue(value: str) -> str | None:
+    """Check that a fixture timestamp is timezone-aware and safely convertible."""
+    if not isinstance(value, str):
+        return "timestamp is not ISO-8601"
+    stripped = value.strip()
+    if not _valid_offset_suffix(stripped):
+        return "timestamp is not ISO-8601"
+    try:
+        parsed = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return "timestamp is not ISO-8601"
+    except (OSError, OverflowError):
+        return "timestamp could not be safely converted"
+    try:
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return "timestamp is timezone-naive (explicit timezone offset required)"
+        epoch = parsed.timestamp()
+    except (OSError, OverflowError, ValueError):
+        return "timestamp could not be safely converted"
+    if not math.isfinite(epoch) or epoch < 0 or epoch > _MAX_EPOCH_S:
+        return "timestamp is outside the supported range"
+    return None
+
+
 def _stage_issues(stage: Any) -> list[str]:
     """Structural contract checks only; never a detection verdict."""
     if not isinstance(stage, dict):
         return ["stage is not an object"]
     issues: list[str] = []
-    for key in ("id", "source", "event_type", "timestamp"):
+    for key in ("id", "source", "event_type"):
         value = stage.get(key)
         if not isinstance(value, str) or not value.strip():
             issues.append(f"missing or invalid {key}")
     ts = stage.get("timestamp")
-    if isinstance(ts, str) and ts.strip():
-        try:
-            datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
-        except ValueError:
-            issues.append("timestamp is not ISO-8601")
+    if not isinstance(ts, str) or not ts.strip():
+        issues.append("missing or invalid timestamp")
+    else:
+        issue = _timestamp_issue(ts)
+        if issue:
+            issues.append(issue)
     event = stage.get("event")
     if not isinstance(event, dict) or not event:
         issues.append("missing or invalid event object")
+    else:
+        for key in ("timestamp", "event_time", "@timestamp"):
+            if key in event and event.get(key) is not None:
+                ev_ts = event.get(key)
+                if not isinstance(ev_ts, str) or not ev_ts.strip():
+                    issues.append(f"event {key} is missing or invalid")
+                    continue
+                issue = _timestamp_issue(ev_ts)
+                if issue:
+                    issues.append(f"event {key}: {issue}")
     return issues
 
 

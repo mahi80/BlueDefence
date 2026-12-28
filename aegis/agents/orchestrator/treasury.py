@@ -42,9 +42,12 @@ identity and counts the same.
 
 from __future__ import annotations
 
+import hashlib
 import heapq
+import json
 import math
 import os
+import re
 import threading
 import time
 from datetime import datetime
@@ -153,9 +156,24 @@ _TIMESTAMP_KEYS = ("timestamp", "event_time", "@timestamp")
 _EPOCH_MS_MIN = 1e11
 _EPOCH_MS_MAX = 1e14
 _MAX_EPOCH_S = 253402300799.0  # 9999-12-31T23:59:59Z
+_OFFSET_RE = re.compile(r"([+-])([0-9]{2}):?([0-9]{2})(?::?([0-9]{2}))?$")
+
+
+def _valid_offset_suffix(raw: str) -> bool:
+    """Reject malformed numeric offsets that ``fromisoformat`` would silently normalize (e.g. +05:75)."""
+    if raw.endswith(("Z", "z")):
+        return True
+    match = _OFFSET_RE.search(raw)
+    if match is None:
+        return True
+    hours, minutes, seconds = int(match.group(2)), int(match.group(3)), match.group(4)
+    return hours < 24 and minutes < 60 and (seconds is None or int(seconds) < 60)
 
 
 def _numeric_ts(v: Any) -> tuple[float | None, str | None]:
+    """Accept only JSON-number epoch values; booleans and numeric strings are not silently coerced."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None, "timestamp_unit"
     try:
         f = float(v)
     except (OverflowError, TypeError, ValueError):
@@ -174,8 +192,13 @@ def _numeric_ts(v: Any) -> tuple[float | None, str | None]:
 
 
 def _iso_ts(raw: str) -> tuple[float | None, str | None]:
+    if not isinstance(raw, str):
+        return None, "missing"
+    stripped = raw.strip()
+    if not _valid_offset_suffix(stripped):
+        return None, "missing"
     try:
-        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None, "missing"
     except (OSError, OverflowError):
@@ -202,6 +225,8 @@ def _parse_ts(alert: dict) -> tuple[float | None, str | None]:
     input keeps the historical ``"missing"`` reason; other failures are distinguished for quarantine
     evidence. Conversion errors (overflow/OS range) never escape as exceptions.
     """
+    if not isinstance(alert, dict):
+        return None, "missing"
     reason: str | None = None
     for k in _TIMESTAMP_KEYS:
         v = alert.get(k)
@@ -234,6 +259,8 @@ def _ts_problem(ts: float | None) -> str | None:
     """
     if ts is None:
         return "missing"
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)) or not math.isfinite(ts) or ts < 0:
+        return "invalid_timestamp"
     if ts > _wall_now() + _max_future_skew_s():
         return "future_skew"
     return None
@@ -434,35 +461,59 @@ _TXN_ID_KEYS = (
 )
 
 
+def _canonical_text(value: Any) -> str:
+    """Stable text for a digest field, including missing/None and malformed structured values."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (set, frozenset)):
+        return "set:" + json.dumps(sorted(_canonical_text(x) for x in value),
+                                   ensure_ascii=False, separators=(",", ":"))
+    try:
+        return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        return repr(value)
+
+
 def _txn_id(alert: dict) -> str:
     """The transfer's id; prefer explicit transaction/UTR/source-event ids, then a canonical digest.
 
     Every id-less transfer used to be "unknown", so the ledger counted the first and dropped the rest as
     duplicates (review round 3 G7-16). The digest normalises aware timestamps to Unix seconds so the same
-    instant written with different timezone offsets still identifies one transfer.
+    instant written with different timezone offsets still identifies one transfer. Fields are encoded as
+    a JSON array rather than concatenated with a delimiter, so values containing that delimiter cannot
+    collide with a different field split, and missing/malformed optional fields serialize deterministically.
     """
+    if not isinstance(alert, dict):
+        alert = {}
     for k in _TXN_ID_KEYS:
         v = alert.get(k)
-        if isinstance(v, bool) or v is None or isinstance(v, float):
+        if isinstance(v, bool) or v is None or not isinstance(v, (str, int)):
             continue
         tid = str(v).strip()
         if tid:
             return tid
-    import hashlib
     ts, _reason = _parse_ts(alert)
     if ts is not None:
         time_key = f"epoch:{ts:.6f}"
     else:
-        raw_ts = next((str(alert.get(k)) for k in _TIMESTAMP_KEYS if alert.get(k) not in (None, "")), "")
+        raw_ts = next((_canonical_text(alert.get(k)) for k in _TIMESTAMP_KEYS
+                       if alert.get(k) not in (None, "")), "")
         time_key = f"raw:{raw_ts}"
     amount = _num(alert.get("amount_inr"))
-    amount_key = repr(amount) if amount is not None else str(alert.get("amount_inr", ""))
-    key = "|".join((
-        str(alert.get("user_id", "")), _sender(alert),
-        str(alert.get("beneficiary_account", "")), str(alert.get("beneficiary", "")),
-        amount_key, time_key, str(alert.get("rail", "")),
-        str(alert.get("utr", "")), str(alert.get("reference", "")),
-    ))
+    amount_key = repr(amount) if amount is not None else _canonical_text(alert.get("amount_inr"))
+    fields = (
+        _canonical_text(alert.get("user_id")), _sender(alert),
+        _canonical_text(alert.get("beneficiary_account")), _canonical_text(alert.get("beneficiary")),
+        amount_key, time_key, _canonical_text(alert.get("rail")),
+        _canonical_text(alert.get("utr")), _canonical_text(alert.get("reference")),
+    )
+    key = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     return "anon-" + hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
