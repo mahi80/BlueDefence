@@ -49,6 +49,7 @@ cadence. Full technical detail: [`aegis/README.md`](aegis/README.md).
 | **Exposure prioritisation** | Tenable / scanner exports, CISA KEV + FIRST EPSS, posture bundles, asset inventory | exploitable × reachable × undefended × crown-jewel distance → ACT NOW / ACT / SCHEDULE / MONITOR with the reason chain for each; the funnel from raw findings to the few that need action now |
 | **Network operations** | Cisco IOS / NX-OS syslog, SNMP traps, NetFlow / IPFIX, gNMI telemetry, RANCID / Oxidized configs, LLDP / CDP | topology-aware root cause, alarm suppression (53 → 1 on a fibre cut), flaps, congestion, device silence, **bad config push** detection with rollback |
 | AI governance | ACP governance events (optional) | the SOC brain itself runs as a governed agent under ACP |
+| **Quantum-Safe Security (QSS)** | source/config discovery, public X.509 certificates, opt-in TLS handshake to one named endpoint | read-only CBOM, RSA/ECC/DH and PQC candidate inventory, explainable migration-priority scoring; advisory only, no automatic crypto changes |
 
 ## Architecture
 
@@ -121,6 +122,7 @@ Full terms: [`docs/TERMS-COMMUNITY.md`](docs/TERMS-COMMUNITY.md) · [`LICENSE`](
 
 | Path | What it is |
 |---|---|
+| `aegis/crypto_inventory/` | Quantum-safe security: read-only crypto discovery, certificate metadata, opt-in TLS endpoint observation, CBOM and migration-risk prioritisation. See `docs/quantum-safe-security.md`. |
 | `aegis/` | The brain: ingest (SIEM / WAF / API gateway / NDR / **netops**), orchestrator → specialists → swarm → evidence chains → HITL → response connectors; `license.py`, `model_updates.py`, `dataset/` (capture, scrubber, privacy gate, contributions), `finetune/` (train, DPO, gate, publish), eval gates. See `aegis/README.md`. |
 | `kafka-bridge/` | Java 21 / Kafka Streams: `aegis.syslog / netflow / telemetry / alerts` topics → AEGIS with dedupe, flap folding and backpressure; AEGIS verdicts → `aegis.verdicts`. `TopologyTestDriver` tests, no broker. See `kafka-bridge/README.md`. |
 | `soc-console/` | The analyst console (Next.js): decision-first HITL queue, evidence-backed Agent Q, attack-path map. Talks to the dashboard over HTTP. |
