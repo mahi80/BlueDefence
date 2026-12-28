@@ -566,6 +566,11 @@ class AuditLog:
                     except ValueError as e:
                         raise ValueError(f"{f.name}:{n}: {str(e)[:60]}") from e
 
+    def iter_entries(self, *, all_files: bool = True) -> Iterator[dict]:
+        """Read-only iteration over sealed entries, oldest first (rotated segments included by default)."""
+        for _file, _line, entry in self._iter_entries(all_files):
+            yield entry
+
     def _live_segment_seed(self) -> str:
         """The hash the live segment's first row chains from: the last row of the newest rotated segment
         (GENESIS when the log has never rotated). Verifying the live file from GENESIS reported an intact log

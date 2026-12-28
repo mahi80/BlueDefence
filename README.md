@@ -49,6 +49,159 @@ cadence. Full technical detail: [`aegis/README.md`](aegis/README.md).
 | **Exposure prioritisation** | Tenable / scanner exports, CISA KEV + FIRST EPSS, posture bundles, asset inventory | exploitable × reachable × undefended × crown-jewel distance → ACT NOW / ACT / SCHEDULE / MONITOR with the reason chain for each; the funnel from raw findings to the few that need action now |
 | **Network operations** | Cisco IOS / NX-OS syslog, SNMP traps, NetFlow / IPFIX, gNMI telemetry, RANCID / Oxidized configs, LLDP / CDP | topology-aware root cause, alarm suppression (53 → 1 on a fibre cut), flaps, congestion, device silence, **bad config push** detection with rollback |
 | AI governance | ACP governance events (optional) | the SOC brain itself runs as a governed agent under ACP |
+| **Quantum-Safe Security (QSS)** | source/config discovery, public X.509 certificates, opt-in TLS handshake to one named endpoint | read-only CBOM, RSA/ECC/DH and PQC candidate inventory, explainable migration-priority scoring; advisory only, no automatic crypto changes |
+| **QSS management reporting** | operator-supplied application exposure, criticality and data-retention context | machine-readable dashboard KPIs, priority/algorithm distributions and explainable top migration candidates |
+| **QSS application ownership** | application IDs, business/technical owners, vendor/HSM dependencies and migration status mapped to CBOM findings | application-level migration register with ownership coverage and explicit unassigned findings |
+| **QSS migration planner** | classical crypto candidates plus application and dependency context | planning-only PQC work packages, FIPS 203/204/205 candidate families, test/approval gates and rollback requirements; no automatic production changes |
+| **QSS migration governance** | work-package ID, change ticket, test/rollback evidence and authenticated caller identity | two-person security/business approval, HMAC hash-chain ledger and optional AEGIS AuditLog mirroring; approval never executes migration |
+
+
+## Quantum-Safe Security (QSS) — banking cryptographic migration
+
+QSS is an extension of AEGIS, not a standalone PQC scanner. It gives a bank a read-only inventory of where classical cryptography appears, connects those findings to applications and owners, prioritises long-lived sensitive data and produces migration work packages that can be governed through AEGIS.
+
+### Capability flow
+
+```mermaid
+flowchart TD
+  SRC["Source and configuration scan"] --> CBOM["Cryptographic Bill of Materials"]
+  CERT["Public X.509 certificates"] --> CBOM
+  TLS["Optional single-host TLS observation"] --> CBOM
+  CBOM --> CONTEXT["Application / owner / vendor / HSM context"]
+  CONTEXT --> RISK["Explainable migration priority"]
+  RISK --> PLAN["PQC candidate mapping and work packages"]
+  PLAN --> EVIDENCE["Compatibility, test, rollback and change evidence"]
+  EVIDENCE --> GOV["Two-person governance"]
+  GOV --> AUDIT["QSS integrity ledger + AEGIS AuditLog"]
+  GOV -. "approved plan only" .-> HUMAN["Human-controlled bank change process"]
+```
+
+### Install and run the read-only inventory
+
+Python 3.11 or later is required. Certificate parsing is an optional dependency:
+
+```bash
+pip install -e ".[crypto-inventory]"
+
+# Scan a source/configuration tree and write a CBOM
+python -m aegis.crypto_inventory ./bank-project \
+  --output ./artifacts/cbom.json
+
+# Add operator-maintained application and risk context
+python -m aegis.crypto_inventory ./bank-project \
+  --asset-context ./bank-asset-context.json \
+  --output ./artifacts/cbom.json
+
+# Optional: observe TLS negotiation with one explicitly authorised endpoint
+python -m aegis.crypto_inventory ./bank-project \
+  --tls-host api.bank.example --tls-port 443 \
+  --output ./artifacts/cbom.json
+```
+
+The scanner identifies candidate use of RSA, ECDSA, ECDH, DSA and DH, as well as PQC algorithm references. Certificate discovery parses public X.509 certificate metadata only; it never parses or retains private-key material, and a certificate-extension file that actually contains a private key is rejected without its content being echoed. If certificate files are present without the optional `crypto-inventory` extra installed, the CLI warns on stderr and records the warning in the CBOM instead of silently reporting zero certificates. The TLS option connects only to the explicitly supplied hostname and port, refuses link-local targets such as cloud metadata addresses, and is intended for operator CLI use only — do not expose it through an unauthenticated network API without a host allowlist. It is not a network-range scanner or a complete TLS/PQC conformance audit.
+
+Findings are candidate signals, not proof that a cryptographic primitive is active at runtime. Validate each finding with the application owner, runtime configuration and vendor. The risk score is an explainable triage heuristic, not a regulatory rating or a cryptographic-strength measurement.
+
+### Application context
+
+Map CBOM finding references to an application, owner and dependencies using the `--asset-context` JSON file. Example:
+
+```json
+{
+  "crypto-finding-reference": {
+    "application_id": "PAY-001",
+    "application_name": "Payments",
+    "business_owner": "Payments Director",
+    "technical_owner": "Payments Platform",
+    "exposure": "internet",
+    "criticality": "critical",
+    "data_lifetime": "10y+",
+    "migration_status": "discovery",
+    "vendor": "Core banking vendor",
+    "hsm": "Bank HSM platform",
+    "pqc_support": "unknown",
+    "crypto_agility": "partial"
+  }
+}
+```
+
+Use the exact `bom-ref` emitted by the scanner as the JSON key. Supported context values are deliberately controlled; unknown ownership or dependency information remains visible as a gap and must not be interpreted as confirmed compatibility. This is an operator-maintained register, not a live CMDB integration.
+
+### PQC migration planning
+
+The planner creates recommendations and work packages; it does not rewrite source code, rotate keys, change TLS configuration or invoke HSM operations.
+
+| Observed cryptographic role | Candidate family | Required validation |
+|---|---|---|
+| RSA / ECDSA / DSA signatures | ML-DSA (FIPS 204); consider SLH-DSA (FIPS 205) where its trade-offs fit | Signature format, certificate/PKI chain, library, protocol, vendor and HSM support |
+| RSA key transport / ECDH / DH key agreement | ML-KEM (FIPS 203), potentially as part of a protocol-supported hybrid design | Key-establishment protocol, peer interoperability, hybrid transition, performance and HSM/vendor support |
+| Existing PQC references | No automatic replacement recommendation | Confirm parameter set, implementation, protocol integration and operational maturity |
+| LMS / XMSS | Stateful hash-based signature family | Stateful-key lifecycle and protocol constraints; never assume drop-in equivalence |
+
+These are candidate mappings, not drop-in replacements. A migration package should record application owner, protocol role, vendor/HSM dependency, compatibility gaps, non-production test plan, interoperability results, performance benchmarks, rollback plan, change ticket and approval evidence. Unknown inputs create blockers for owner validation rather than a green-light recommendation.
+
+### Migration governance and audit
+
+The governance module is `aegis.crypto_inventory.migration_governance`. It provides functions for registering a migration case, recording evidence, recording approvals and reading case status. Configure a protected HMAC secret before using the ledger:
+
+```bash
+# Supply through the bank's secret manager; do not commit the value.
+export AEGIS_QSS_GOVERNANCE_KEY="<at-least-32-random-bytes>"
+```
+
+The ledger is append-only JSONL, uses restrictive file permissions on creation, fsyncs each event, and validates a SHA-256 hash chain plus HMAC before accepting subsequent operations. A missing/invalid key or altered ledger fails closed.
+
+Required evidence categories before an approval can be recorded:
+
+1. Runtime cryptographic use confirmed.
+2. Protocol role confirmed.
+3. Vendor/HSM compatibility evidence.
+4. Non-production test results.
+5. Rollback plan.
+6. Change-ticket reference.
+
+Two different authenticated identities must approve: `security_architecture` and `business_owner`. Each role can decide once. A rejection or cancellation is terminal. Approval means only that the documented plan has passed these two governance decisions; it does **not** execute a migration or authorise an unattended production change.
+
+When called from an authenticated AEGIS service handler, pass the stable subject from the authenticated session as `authenticated_actor_id` and pass the live `pipeline.audit` object as `audit_log` so governance events are mirrored into AEGIS's existing hash-chained audit:
+
+```python
+from aegis.crypto_inventory.migration_governance import (
+    create_migration_case,
+    record_evidence,
+    record_approval,
+)
+
+create_migration_case(
+    ledger_path,
+    work_package,
+    authenticated_actor_id=session.subject,
+    change_ticket=validated_change_ticket,
+    audit_log=pipeline.audit,
+)
+
+record_evidence(
+    ledger_path,
+    work_package["work_package_id"],
+    authenticated_actor_id=session.subject,
+    evidence={"runtime_use_confirmed": "evidence://change/attachment/runtime"},
+    audit_log=pipeline.audit,
+)
+
+record_approval(
+    ledger_path,
+    work_package["work_package_id"],
+    role=server_authorized_role,
+    authenticated_actor_id=session.subject,
+    decision="approve",
+    reason="Reviewed against the attached evidence",
+    audit_log=pipeline.audit,
+)
+```
+
+**Integration boundary:** this module does not authenticate users, enforce the bank's RBAC provider, validate that an external change ticket exists, or store evidence blobs. The service layer must derive actor IDs from authenticated sessions and enforce role membership; never accept an actor ID or role directly from an unauthenticated client. If AEGIS audit mirroring fails after the QSS ledger event is persisted, the function raises; do not retry the original operation (the ledger event already exists). Call `reconcile_audit_mirroring(ledger_path, audit_log=pipeline.audit)` instead — it mirrors only the ledger events missing from the audit log (matched by `event_id`) and is safe to repeat.
+
+See [the QSS technical guide](docs/quantum-safe-security.md) for implementation detail and limitations. The governance API is a foundation for authenticated service integration, not yet a complete bank-facing approval UI or production migration executor.
+
 
 ## Architecture
 
@@ -121,6 +274,7 @@ Full terms: [`docs/TERMS-COMMUNITY.md`](docs/TERMS-COMMUNITY.md) · [`LICENSE`](
 
 | Path | What it is |
 |---|---|
+| `aegis/crypto_inventory/` | Quantum-safe security: read-only crypto discovery, certificate metadata, opt-in TLS endpoint observation, CBOM and migration-risk prioritisation. See `docs/quantum-safe-security.md`. |
 | `aegis/` | The brain: ingest (SIEM / WAF / API gateway / NDR / **netops**), orchestrator → specialists → swarm → evidence chains → HITL → response connectors; `license.py`, `model_updates.py`, `dataset/` (capture, scrubber, privacy gate, contributions), `finetune/` (train, DPO, gate, publish), eval gates. See `aegis/README.md`. |
 | `kafka-bridge/` | Java 21 / Kafka Streams: `aegis.syslog / netflow / telemetry / alerts` topics → AEGIS with dedupe, flap folding and backpressure; AEGIS verdicts → `aegis.verdicts`. `TopologyTestDriver` tests, no broker. See `kafka-bridge/README.md`. |
 | `soc-console/` | The analyst console (Next.js): decision-first HITL queue, evidence-backed Agent Q, attack-path map. Talks to the dashboard over HTTP. |

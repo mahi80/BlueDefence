@@ -1,0 +1,16 @@
+{
+  "crypto-<bom-ref-from-cbom>": {
+    "application_id": "PAY-001",
+    "application_name": "Payments Platform",
+    "business_owner": "Payments Business Owner",
+    "technical_owner": "Payments Engineering",
+    "exposure": "internet",
+    "criticality": "critical",
+    "data_lifetime": "10y+",
+    "migration_status": "discovery",
+    "vendor": "Core Banking Vendor",
+    "hsm": "Bank HSM Platform",
+    "pqc_support": "vendor-roadmap-unconfirmed",
+    "crypto_agility": "partial"
+  }
+}
