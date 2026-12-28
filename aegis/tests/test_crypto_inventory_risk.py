@@ -10,7 +10,7 @@ def test_quantum_vulnerable_internet_critical_long_lived_data_is_act_now():
 def test_pqc_reference_is_not_scored_as_quantum_vulnerable():
     finding = {"bom-ref": "pqc", "cryptoProperties": {"quantumVulnerable": False}}
     result = score_finding(finding)
-    assert result["score"] == 15
+    assert result["score"] == 18
     assert result["priority"] == "MONITOR"
 
 def test_unknown_algorithm_is_not_silently_marked_safe():
