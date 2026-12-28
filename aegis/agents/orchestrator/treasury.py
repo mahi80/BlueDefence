@@ -206,9 +206,7 @@ class _OutflowBook:
         with self._lock:
             led = self._ledger(sender)
             if led.max_event_ts is not None and ts < led.max_event_ts - window:
-                high_total = sum(a for _, a in led.high.values())
-                return (len(led.high) + len(led.small), high_total + max(0.0, led.small_total),
-                        len(led.high), high_total)
+                return (0, 0.0, 0, 0.0)
             newest = max(ts, led.max_event_ts if led.max_event_ts is not None else ts)
             led.max_event_ts = newest
             led.expire(newest, window)
@@ -226,6 +224,9 @@ class _OutflowBook:
                 while len(led.small) > _MAX_SMALL:
                     _, (_, a) = led.small.popitem(last=False)
                     led.small_total -= a
+                # Keep bounded eviction order aligned with event time even when records arrive out of order.
+                led.high = OrderedDict(sorted(led.high.items(), key=lambda item: item[1][0]))
+                led.small = OrderedDict(sorted(led.small.items(), key=lambda item: item[1][0]))
             high_total = sum(a for _, a in led.high.values())
             n, total = len(led.high) + len(led.small), high_total + max(0.0, led.small_total)
             out = (n, total, len(led.high), high_total)

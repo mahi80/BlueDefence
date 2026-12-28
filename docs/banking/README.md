@@ -96,7 +96,9 @@ The treasury outflow ledger is in-process and single-process only. Its bounded s
 From the repository root:
 
 ```bash
-pytest aegis/tests/test_banking_edition.py aegis/tests/test_banking_scenario.py -q
+python -m pytest aegis/tests/test_banking_edition.py aegis/tests/test_banking_scenario.py aegis/tests/test_outflow_and_privileged.py aegis/tests/test_object_walk.py -q
+
+python -m aegis.eval.banking_scenario
 ```
 
 These tests validate treasury event-time and replay guards, the real API object-walk detector in isolation, and the fixture contract checker. They do not validate live bank connectors, a payment network, cross-source production correlation, or the undisclosed Axis Bank incident.
