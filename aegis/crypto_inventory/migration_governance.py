@@ -6,6 +6,7 @@ does not trust display names as authentication.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -14,6 +15,11 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows development hosts
+    fcntl = None
 
 GENESIS = "0" * 64
 APPROVAL_ROLES = {"security_architecture", "business_owner"}
