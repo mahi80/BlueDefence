@@ -1,0 +1,160 @@
+{
+  "schema_version": "1.0",
+  "scenario_id": "IN-BANK-SYNTH-001",
+  "title": "Synthetic Indian-bank multi-stage intrusion and payment-drain exercise",
+  "classification": "synthetic_training_data",
+  "disclaimer": "Entirely invented exercise data. Not based on or representative of the undisclosed Axis Bank cybersecurity incident.",
+  "safety": {
+    "environment": "isolated_test_tenant_only",
+    "live_enforcement": false,
+    "production_data": false,
+    "credentials": false,
+    "customer_identifiers": "synthetic_tokens_only"
+  },
+  "stages": [
+    {
+      "id": "S1",
+      "name": "Identity anomaly",
+      "source": "idp",
+      "event_type": "auth.session_risk",
+      "timestamp": "2026-01-12T09:00:00Z",
+      "event": {
+        "alert_id": "SYN-IDP-001",
+        "user_id": "SYN-SVC-PAYMENTS",
+        "source_ip": "198.51.100.24",
+        "mfa_change": true,
+        "device_posture": "unknown",
+        "ticket_id": null
+      },
+      "expected": {
+        "signal": "privileged identity anomaly",
+        "handling": "identity/privileged detector; correlate with change ticket and endpoint context"
+      }
+    },
+    {
+      "id": "S2",
+      "name": "API object enumeration",
+      "source": "api_gateway",
+      "event_type": "api.object_access_pattern",
+      "timestamp": "2026-01-12T09:02:00Z",
+      "event": {
+        "alert_id": "SYN-API-001",
+        "principal": "SYN-SVC-PAYMENTS",
+        "route_template": "/v1/customer-records/{id}",
+        "distinct_object_ids": 240,
+        "authorization_denials": 190,
+        "source_ip": "198.51.100.24"
+      },
+      "expected": {
+        "signal": "object-walk / BOLA suspicion",
+        "handling": "API-abuse path; confirmed ownership violation requires gateway principal and ownership source"
+      }
+    },
+    {
+      "id": "S3",
+      "name": "Endpoint corroboration",
+      "source": "edr",
+      "event_type": "endpoint.process_alert",
+      "timestamp": "2026-01-12T09:04:00Z",
+      "event": {
+        "alert_id": "SYN-EDR-001",
+        "host_id": "SYN-PAYMENT-OPS-01",
+        "user_id": "SYN-SVC-PAYMENTS",
+        "severity": "high",
+        "process_family": "unapproved_remote_tool",
+        "ticket_id": null
+      },
+      "expected": {
+        "signal": "endpoint/privileged corroboration",
+        "handling": "EDR specialist and blast-radius investigation"
+      }
+    },
+    {
+      "id": "S4",
+      "name": "First high-value payment to new beneficiary",
+      "source": "core_banking",
+      "event_type": "payment.initiated",
+      "timestamp": "2026-01-12T09:06:00Z",
+      "event": {
+        "id": "SYN-TXN-001",
+        "sender_account": "TREASURY-SYN-01",
+        "user_id": "svc_synthetic_payments",
+        "beneficiary_account": "SYN-BEN-NEW-01",
+        "new_beneficiary": true,
+        "amount_inr": 12500000,
+        "rail": "RTGS",
+        "sender_geo": "IN",
+        "beneficiary_geo": "IN"
+      },
+      "expected": {
+        "signal": "high-value new-beneficiary outflow",
+        "verdict": "suspicious",
+        "handling": "transaction hold requiring human approval"
+      }
+    },
+    {
+      "id": "S5",
+      "name": "Repeated high-value outflows",
+      "source": "core_banking",
+      "event_type": "payment.initiated",
+      "timestamp": "2026-01-12T09:08:00Z",
+      "event": {
+        "id": "SYN-TXN-002",
+        "sender_account": "TREASURY-SYN-01",
+        "user_id": "svc_synthetic_payments",
+        "beneficiary_account": "SYN-BEN-NEW-02",
+        "new_beneficiary": true,
+        "amount_inr": 13500000,
+        "rail": "RTGS",
+        "sender_geo": "IN",
+        "beneficiary_geo": "SG"
+      },
+      "expected": {
+        "signal": "repeated high-value transfers to new beneficiaries",
+        "verdict": "malicious_after_configured_burst_threshold",
+        "handling": "outbound hold proposal, approval/dual-control and audit receipt"
+      }
+    },
+    {
+      "id": "S6",
+      "name": "Investigation and analyst decision",
+      "source": "aegis",
+      "event_type": "incident.correlated",
+      "timestamp": "2026-01-12T09:09:00Z",
+      "event": {
+        "incident_id": "SYN-INC-001",
+        "related_alerts": [
+          "SYN-IDP-001",
+          "SYN-API-001",
+          "SYN-EDR-001",
+          "SYN-TXN-001",
+          "SYN-TXN-002"
+        ],
+        "requested_action": "hold outbound from SYN-TREASURY-01"
+      },
+      "expected": {
+        "signal": "evidence-backed correlated incident",
+        "handling": "investigation completeness, minimum containment plan, human approval"
+      }
+    },
+    {
+      "id": "S7",
+      "name": "Mock containment receipt",
+      "source": "mock_waf_soar",
+      "event_type": "response.receipt",
+      "timestamp": "2026-01-12T09:10:00Z",
+      "event": {
+        "incident_id": "SYN-INC-001",
+        "mode": "shadow",
+        "connector": "mock",
+        "action": "hold",
+        "target": "outbound:TREASURY-SYN-01",
+        "receipt_status": "would_apply"
+      },
+      "expected": {
+        "signal": "response recommendation recorded",
+        "handling": "no live payment action; verify receipt, audit chain and rollback design"
+      }
+    }
+  ]
+}
