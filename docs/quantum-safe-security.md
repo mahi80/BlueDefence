@@ -114,3 +114,36 @@ python -m aegis.crypto_inventory ./bank-project --asset-context ./bank-asset-con
 ```
 
 The context file is operator-provided, not discovered or verified by the scanner. Treat the dashboard as a reporting projection over candidate findings, not a live bank posture score. Integrations should map findings to application/service ownership and validate context with asset owners before operational use.
+
+## Banking application and ownership mapping
+
+The `--asset-context` JSON file now acts as a lightweight, operator-maintained mapping from each CBOM `bom-ref` to its application, business owner, technical owner and migration dependencies. It is not a live CMDB connector.
+
+Example:
+
+```json
+{
+  "crypto-<finding-id>": {
+    "application_id": "PAY-001",
+    "application_name": "Payments",
+    "business_owner": "Payments Director",
+    "technical_owner": "Payments Platform",
+    "exposure": "internet",
+    "criticality": "critical",
+    "data_lifetime": "10y+",
+    "migration_status": "discovery",
+    "vendor": "Core banking vendor",
+    "hsm": "HSM platform name",
+    "pqc_support": "vendor-roadmap-unknown",
+    "crypto_agility": "partial"
+  }
+}
+```
+
+The output adds an `application_register` section grouped by application, showing finding counts, classical/PQC candidates, highest priority, technical owners, migration status and declared vendor/HSM/PQC-support/crypto-agility dependencies. It explicitly lists findings without application mapping; they are never silently dropped.
+
+Controlled values:
+- `migration_status`: `not_started`, `discovery`, `planned`, `pilot`, `in_progress`, `validated`, `blocked`, `unknown`.
+- `exposure`, `criticality`, `data_lifetime`: use the values defined in the risk-scoring section.
+
+The dashboard includes application count, mapped finding count and unassigned finding count. All owner and dependency fields are supplied by the operator and must be reconciled with the bank's authoritative CMDB/service catalogue. No live CMDB integration or automatic migration execution is included in this phase.
