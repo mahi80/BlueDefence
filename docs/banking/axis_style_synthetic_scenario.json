@@ -116,6 +116,29 @@
       }
     },
     {
+      "id": "S5B",
+      "name": "Third high-value outflow crosses configured burst threshold",
+      "source": "core_banking",
+      "event_type": "payment.initiated",
+      "timestamp": "2026-01-12T09:10:00Z",
+      "event": {
+        "id": "SYN-TXN-003",
+        "sender_account": "TREASURY-SYN-01",
+        "user_id": "svc_synthetic_payments",
+        "beneficiary_account": "SYN-BEN-NEW-03",
+        "new_beneficiary": true,
+        "amount_inr": 11000000,
+        "rail": "RTGS",
+        "sender_geo": "IN",
+        "beneficiary_geo": "IN"
+      },
+      "expected": {
+        "signal": "third high-value transfer to a new beneficiary inside configured window",
+        "verdict": "malicious",
+        "handling": "outbound hold proposal; approval/dual-control and audit receipt"
+      }
+    },
+    {
       "id": "S6",
       "name": "Investigation and analyst decision",
       "source": "aegis",
@@ -128,7 +151,8 @@
           "SYN-API-001",
           "SYN-EDR-001",
           "SYN-TXN-001",
-          "SYN-TXN-002"
+          "SYN-TXN-002",
+          "SYN-TXN-003"
         ],
         "requested_action": "hold outbound from SYN-TREASURY-01"
       },
