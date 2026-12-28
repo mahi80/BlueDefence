@@ -70,14 +70,9 @@ The current deterministic treasury fast path can be regression-tested without a 
 
 Suggested pilot measures (agree thresholds with the bank before day one): confirmed-incident recall on replay, false positives per 1,000 events, analyst time saved, time-to-triage, feed-to-verdict latency, containment precision and rollback success.
 
-## Run the executable synthetic payment exercise
+## Fixture runner scope
 
-The runner is deliberately limited to a fixture contract check. It preserves the scenario's event fields and promotes a stage timestamp when the event itself has none; it does not invoke any detector, Orchestrator.handle, audit sealing, contracts.gate, autonomy/breaker, HITL or connector. Its output must not be described as detections or end-to-end correlation. No live IdP, gateway, EDR, payment feed, LLM or enforcement connector is invoked.
-
-```bash
-AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \
-  python -m aegis.eval.banking_scenario --output /tmp/banking-scenario-report.json
-```
+The scenario runner is deliberately limited to a fixture contract check. It preserves the scenario's event fields and promotes a stage timestamp when the event itself has none. It does not invoke detectors, Orchestrator.handle, audit sealing, contracts.gate, autonomy/breaker, HITL or connectors. It must not be described as a detection exercise or end-to-end correlation.
 
 ## Run the fixture contract check
 
