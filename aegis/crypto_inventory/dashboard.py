@@ -20,7 +20,7 @@ def build_dashboard(document: dict[str, Any]) -> dict[str, Any]:
             "classical_candidates": sum(1 for c in components if c.get("cryptoProperties", {}).get("quantumVulnerable") is True),
             "pqc_candidates": sum(1 for c in components if c.get("cryptoProperties", {}).get("quantumVulnerable") is False),
             "certificates_observed": len(document.get("certificates", [])),
-            "tls_endpoint_assessed": bool(document.get("tls_endpoint")),
+            "tls_endpoint_assessed": bool(document.get("tls_endpoint")),\n            "applications_in_scope": document.get("application_register", {}).get("coverage", {}).get("application_count", 0),\n            "findings_with_application_owner": document.get("application_register", {}).get("coverage", {}).get("mapped_findings", 0),\n            "unassigned_findings": document.get("application_register", {}).get("coverage", {}).get("unassigned_findings", 0),
         },
         "priority_distribution": by_priority,
         "algorithm_distribution": by_algorithm,
