@@ -21,7 +21,7 @@ def score_finding(component: dict[str, Any], asset: dict[str, Any] | None = None
     score += exposure_points.get(exposure, 5)
     reasons.append(f"Exposure={exposure} (+{exposure_points.get(exposure, 5)})")
 
-    criticality = str(asset.get("criticality", "medium")).lower()
+    criticality = str(asset.get("criticality", "unknown")).lower()
     criticality_points = {"critical": 20, "high": 15, "medium": 8, "low": 2, "unknown": 5}
     score += criticality_points.get(criticality, 5)
     reasons.append(f"Criticality={criticality} (+{criticality_points.get(criticality, 5)})")
