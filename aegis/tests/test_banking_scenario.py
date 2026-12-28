@@ -69,6 +69,40 @@ def test_real_object_walk_detector_generates_behavioural_alert_without_ownership
     assert alert["object_walk"]["level"] == "behavioural"
     assert alert["object_walk"]["ownership_source"] == "none"
 
+    from aegis.agents.orchestrator.bola import object_walk_chain
+    chain = object_walk_chain(alert)
+    assert chain.verdict == "suspicious"
+
+
+def test_benign_privileged_control_change_stays_benign():
+    from aegis.agents.orchestrator.privileged import is_privileged_event, privileged_chain
+
+    alert = {
+        "id": "S1-BENIGN",
+        "source": "iam_audit",
+        "event": "beneficiary_allowlist_updated",
+        "target": "payment signer",
+        "change_ticket": "CHG-SYN-123",
+        "outside_change_window": False,
+        "dual_control": True,
+    }
+    assert is_privileged_event(alert)
+    assert privileged_chain(alert).verdict == "benign"
+
+
+def test_benign_endpoint_event_does_not_enter_privileged_path():
+    from aegis.agents.orchestrator.privileged import is_privileged_event
+
+    alert = {
+        "id": "S3-BENIGN",
+        "source": "endpoint_sensor",
+        "event": "process_started",
+        "host": "SYN-HOST-01",
+        "host_role": "finance",
+        "user_id": "SYN-USER-01",
+    }
+    assert not is_privileged_event(alert)
+
 
 def test_runner_can_write_json_report(tmp_path):
     from aegis.eval.banking_scenario import main
