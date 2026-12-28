@@ -67,25 +67,35 @@ def _read(path: Path) -> list[dict[str, Any]]:
         previous = digest
     return rows
 
+@contextlib.contextmanager
+def _ledger_lock(path: Path):
+    lock_path = path.with_name(path.name + ".lock")
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
 def _append(path: Path, event: dict[str, Any]) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    rows = _read(path)
-    previous = rows[-1]["record_hash"] if rows else GENESIS
-    body = {"event_id": uuid.uuid4().hex, "recorded_at": time.time(),
-            "previous_hash": previous, **event}
-    digest = hashlib.sha256(previous.encode() + _canonical(body)).hexdigest()
-    signature = hmac.new(_key(), digest.encode(), hashlib.sha256).hexdigest()
-    stored = {**body, "record_hash": digest, "record_hmac": signature}
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-    fd = os.open(path, flags, 0o600)
-    try:
+    with _ledger_lock(path):
+        rows = _read(path)
+        previous = rows[-1]["record_hash"] if rows else GENESIS
+        body = {"event_id": uuid.uuid4().hex, "recorded_at": time.time(),
+                "previous_hash": previous, **event}
+        digest = hashlib.sha256(previous.encode() + _canonical(body)).hexdigest()
+        signature = hmac.new(_key(), digest.encode(), hashlib.sha256).hexdigest()
+        stored = {**body, "record_hash": digest, "record_hmac": signature}
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as stream:
             stream.write(json.dumps(stored, sort_keys=True) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
-    except Exception:
-        raise
-    return stored
+        return stored
 
 def _latest(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     state: dict[str, dict[str, Any]] = {}
