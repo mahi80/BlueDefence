@@ -34,6 +34,8 @@ Three things make it different from a SIEM with an LLM bolted on:
 Carved out of the ACP governance monorepo (`mahi80/rbi`) so the SOC product ships on its own
 cadence. Full technical detail: [`aegis/README.md`](aegis/README.md).
 
+**Indian Banking Security Edition:** pilot blueprint, source-system mapping, safety gates and a synthetic multi-stage banking incident exercise: [`docs/banking/README.md`](docs/banking/README.md) · [scenario JSON](docs/banking/axis_style_synthetic_scenario.json). This is synthetic training material, not a reconstruction of any bank's undisclosed incident.
+
 ## What it covers
 
 | Domain | Feeds | What AEGIS does |
