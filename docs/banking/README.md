@@ -75,7 +75,7 @@ Suggested pilot measures (agree thresholds with the bank before day one): confir
 The runner executes payment stages against the existing deterministic treasury fast path. Identity, API and EDR events are explicitly reported as context-only until their source adapters are connected; this is not an end-to-end multi-source ingestion claim.
 
 ```bash
-AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \\
+AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \
   python -m aegis.eval.banking_scenario --output /tmp/banking-scenario-report.json
 ```
 
@@ -84,7 +84,7 @@ AEGIS_HIGH_VALUE_INR=10000000 AEGIS_OUTFLOW_BURST_N=3 \\
 From the repository root:
 
 ```bash
-pytest aegis/tests/test_banking_edition.py -q
+pytest aegis/tests/test_banking_edition.py aegis/tests/test_banking_scenario.py -q
 ```
 
 These tests validate the current treasury fast path's single-transfer and repeated-transfer decisions. They do not validate a live bank connector, a payment network, or the undisclosed Axis Bank incident.
