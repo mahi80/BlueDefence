@@ -4,7 +4,6 @@ The registry is operator-supplied. It is not a CMDB connector and does not
 claim to discover or verify application ownership.
 """
 from __future__ import annotations
-from collections import defaultdict
 from typing import Any
 
 ALLOWED = {
