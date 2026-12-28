@@ -97,6 +97,35 @@ def _append(path: Path, event: dict[str, Any]) -> dict[str, Any]:
             os.fsync(stream.fileno())
         return stored
 
+def _mirror_aegis_audit(audit_log: Any, stored: dict[str, Any]) -> None:
+    """Mirror QSS governance events into AEGIS's existing hash-chained decision audit."""
+    if audit_log is None:
+        return
+    try:
+        from aegis.agents.shared.evidence_chain import EvidenceChain
+        chain = EvidenceChain(
+            alert_id=str(stored.get("work_package_id", "qss-migration")),
+            investigated_by="qss-migration-governance",
+            verdict="uncertain",
+            confidence=1.0,
+        )
+        chain.metadata["qss_migration_governance"] = {
+            "event": stored.get("event"),
+            "event_id": stored.get("event_id"),
+            "work_package_id": stored.get("work_package_id"),
+            "actor_id": stored.get("actor_id"),
+            "role": stored.get("role"),
+            "decision": stored.get("decision"),
+            "status": stored.get("status"),
+            "change_ticket": stored.get("change_ticket"),
+            "ledger_record_hash": stored.get("record_hash"),
+        }
+        audit_log.append(chain)
+    except Exception as exc:
+        raise GovernanceError(
+            "QSS ledger event was persisted, but AEGIS audit mirroring failed; workflow is held"
+        ) from exc
+
 def _latest(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     state: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -106,7 +135,7 @@ def _latest(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return state
 
 def create_migration_case(path: str | Path, package: dict[str, Any], *,
-                          authenticated_actor_id: str, change_ticket: str) -> dict[str, Any]:
+                          authenticated_actor_id: str, change_ticket: str, audit_log: Any = None) -> dict[str, Any]:
     """Register a work package. Actor identity must come from the authenticated caller."""
     if not authenticated_actor_id.strip() or not change_ticket.strip():
         raise GovernanceError("authenticated actor ID and change-ticket reference are required")
@@ -116,15 +145,17 @@ def create_migration_case(path: str | Path, package: dict[str, Any], *,
     rows = _read(Path(path))
     if package_id in _latest(rows):
         raise GovernanceError(f"migration case already exists: {package_id}")
-    return _append(Path(path), {
+    stored = _append(Path(path), {
         "event": "case_created", "work_package_id": package_id,
         "actor_id": authenticated_actor_id, "change_ticket": change_ticket,
         "package_snapshot": package, "status": "proposed",
         "approvals": {}, "evidence": {},
     })
+    _mirror_aegis_audit(audit_log, stored)
+    return stored
 
 def record_evidence(path: str | Path, work_package_id: str, *,
-                    authenticated_actor_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
+                    authenticated_actor_id: str, evidence: dict[str, Any], audit_log: Any = None) -> dict[str, Any]:
     if not authenticated_actor_id.strip():
         raise GovernanceError("authenticated actor ID is required")
     unknown = set(evidence) - REQUIRED_EVIDENCE
@@ -138,11 +169,13 @@ def record_evidence(path: str | Path, work_package_id: str, *,
     state = _latest(_read(p)).get(work_package_id)
     if not state or state.get("status") in TERMINAL:
         raise GovernanceError("case missing or terminal")
-    return _append(p, {"event": "evidence_recorded", "work_package_id": work_package_id,
-                       "actor_id": authenticated_actor_id, "evidence": evidence})
+    stored = _append(p, {"event": "evidence_recorded", "work_package_id": work_package_id,
+                         "actor_id": authenticated_actor_id, "evidence": evidence})
+    _mirror_aegis_audit(audit_log, stored)
+    return stored
 
 def record_approval(path: str | Path, work_package_id: str, *, role: str,
-                    authenticated_actor_id: str, decision: str, reason: str) -> dict[str, Any]:
+                    authenticated_actor_id: str, decision: str, reason: str, audit_log: Any = None) -> dict[str, Any]:
     """Require two distinct authenticated people; approver identity is never self-asserted by UI text."""
     if role not in APPROVAL_ROLES or decision not in {"approve", "reject"}:
         raise GovernanceError("role or decision is not permitted")
@@ -169,22 +202,26 @@ def record_approval(path: str | Path, work_package_id: str, *, role: str,
     rejected = decision == "reject"
     approved = (not rejected and all(r in new_approvals and new_approvals[r]["decision"] == "approve"
                                      for r in APPROVAL_ROLES))
-    return _append(p, {"event": "approval_decided", "work_package_id": work_package_id,
+    stored = _append(p, {"event": "approval_decided", "work_package_id": work_package_id,
                        "actor_id": authenticated_actor_id, "role": role,
                        "decision": decision, "reason": reason,
                        "approvals": new_approvals,
                        "status": "rejected" if rejected else "approved" if approved else "awaiting_second_approval"})
+    _mirror_aegis_audit(audit_log, stored)
+    return stored
 
 def cancel_migration_case(path: str | Path, work_package_id: str, *,
-                          authenticated_actor_id: str, reason: str) -> dict[str, Any]:
+                          authenticated_actor_id: str, reason: str, audit_log: Any = None) -> dict[str, Any]:
     if not authenticated_actor_id.strip() or not reason.strip():
         raise GovernanceError("authenticated actor ID and cancellation reason are required")
     p = Path(path)
     state = _latest(_read(p)).get(work_package_id)
     if not state or state.get("status") in TERMINAL:
         raise GovernanceError("case missing or already terminal")
-    return _append(p, {"event": "case_cancelled", "work_package_id": work_package_id,
-                       "actor_id": authenticated_actor_id, "reason": reason, "status": "cancelled"})
+    stored = _append(p, {"event": "case_cancelled", "work_package_id": work_package_id,
+                         "actor_id": authenticated_actor_id, "reason": reason, "status": "cancelled"})
+    _mirror_aegis_audit(audit_log, stored)
+    return stored
 
 def migration_case_status(path: str | Path, work_package_id: str) -> dict[str, Any]:
     state = _latest(_read(Path(path))).get(work_package_id)
