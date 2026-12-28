@@ -98,7 +98,7 @@ python -m aegis.crypto_inventory ./bank-project \
   --output ./artifacts/cbom.json
 ```
 
-The scanner identifies candidate use of RSA, ECDSA, ECDH, DSA and DH, as well as PQC algorithm references. Certificate discovery reads public X.509 certificate metadata only; it does not load private keys. The TLS option connects only to the explicitly supplied hostname and port. It is not a network-range scanner or a complete TLS/PQC conformance audit.
+The scanner identifies candidate use of RSA, ECDSA, ECDH, DSA and DH, as well as PQC algorithm references. Certificate discovery parses public X.509 certificate metadata only; it never parses or retains private-key material, and a certificate-extension file that actually contains a private key is rejected without its content being echoed. If certificate files are present without the optional `crypto-inventory` extra installed, the CLI warns on stderr and records the warning in the CBOM instead of silently reporting zero certificates. The TLS option connects only to the explicitly supplied hostname and port, refuses link-local targets such as cloud metadata addresses, and is intended for operator CLI use only — do not expose it through an unauthenticated network API without a host allowlist. It is not a network-range scanner or a complete TLS/PQC conformance audit.
 
 Findings are candidate signals, not proof that a cryptographic primitive is active at runtime. Validate each finding with the application owner, runtime configuration and vendor. The risk score is an explainable triage heuristic, not a regulatory rating or a cryptographic-strength measurement.
 
@@ -198,7 +198,7 @@ record_approval(
 )
 ```
 
-**Integration boundary:** this module does not authenticate users, enforce the bank's RBAC provider, validate that an external change ticket exists, or store evidence blobs. The service layer must derive actor IDs from authenticated sessions and enforce role membership; never accept an actor ID or role directly from an unauthenticated client. If AEGIS audit mirroring fails after the QSS ledger event is persisted, the function raises and the workflow must be reconciled before retrying.
+**Integration boundary:** this module does not authenticate users, enforce the bank's RBAC provider, validate that an external change ticket exists, or store evidence blobs. The service layer must derive actor IDs from authenticated sessions and enforce role membership; never accept an actor ID or role directly from an unauthenticated client. If AEGIS audit mirroring fails after the QSS ledger event is persisted, the function raises; do not retry the original operation (the ledger event already exists). Call `reconcile_audit_mirroring(ledger_path, audit_log=pipeline.audit)` instead — it mirrors only the ledger events missing from the audit log (matched by `event_id`) and is safe to repeat.
 
 See [the QSS technical guide](docs/quantum-safe-security.md) for implementation detail and limitations. The governance API is a foundation for authenticated service integration, not yet a complete bank-facing approval UI or production migration executor.
 

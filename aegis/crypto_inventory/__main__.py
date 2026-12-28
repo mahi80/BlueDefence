@@ -1,8 +1,9 @@
 """CLI: python -m aegis.crypto_inventory <path> --output cbom.json"""
 import argparse
 import json
+import sys
 from aegis.crypto_inventory.scanner import scan_path, write_cbom
-from aegis.crypto_inventory.certificates import discover_certificates
+from aegis.crypto_inventory.certificates import discover_certificates, CertificateDependencyError
 from aegis.crypto_inventory.risk import prioritise_inventory
 from aegis.crypto_inventory.dashboard import build_dashboard
 from aegis.crypto_inventory.application_register import load_asset_register, build_application_register
@@ -17,7 +18,15 @@ def main() -> int:
     parser.add_argument("--asset-context", help="JSON file mapping CBOM bom-ref values to exposure, criticality and data_lifetime")
     args = parser.parse_args()
     document = scan_path(args.target)
-    document["certificates"] = discover_certificates(args.target)
+    warnings = []
+    try:
+        document["certificates"] = discover_certificates(args.target)
+    except CertificateDependencyError as exc:
+        document["certificates"] = []
+        warnings.append(str(exc))
+        print(f"warning: {exc}", file=sys.stderr)
+    if warnings:
+        document["warnings"] = warnings
     asset_context = {}
     if args.asset_context:
         with open(args.asset_context, encoding="utf-8") as context_file:
@@ -34,7 +43,7 @@ def main() -> int:
         document["tls_endpoint"] = assess_tls_endpoint(args.tls_host, args.tls_port)
     document["dashboard"] = build_dashboard(document)
     output = write_cbom(document, args.output)
-    print(json.dumps({"output": str(output), **document["summary"], "certificates": len(document["certificates"]), "tls_assessed": bool(args.tls_host)}, indent=2))
+    print(json.dumps({"output": str(output), **document["summary"], "certificates": len(document["certificates"]), "tls_assessed": bool(args.tls_host), "warnings": len(warnings)}, indent=2))
     return 0
 
 if __name__ == "__main__":

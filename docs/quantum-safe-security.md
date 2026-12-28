@@ -60,9 +60,9 @@ The inventory preserves algorithm names and parameter sets as observed. It does 
 
 ## Release 0.2 — implemented additions
 
-- Parse public X.509 certificate metadata from PEM/CRT/CER/DER using the optional `crypto-inventory` extra; no private-key files are opened.
+- Parse public X.509 certificate metadata from PEM/CRT/CER/DER using the optional `crypto-inventory` extra. Private-key material is never parsed, retained or returned; a file with a certificate extension that actually contains a private key fails to parse and is skipped without its content being echoed. If certificate files are found while the extra is missing, the CLI warns on stderr and records a `warnings` entry in the CBOM instead of silently reporting zero certificates.
 - Record subject, issuer, serial, SHA-256 fingerprint, public-key family/size and validity dates. This is metadata extraction, not certificate-chain or revocation validation.
-- Optionally perform a normal, certificate-validating TLS client handshake to one operator-specified hostname. No port-range or network discovery is performed.
+- Optionally perform a normal, certificate-validating TLS client handshake to one operator-specified hostname. No port-range or network discovery is performed, and link-local targets (such as cloud metadata addresses) are refused before any connection is made. The probe is for operator CLI use only; do not expose it through an unauthenticated network API without an explicit host allowlist.
 - Add transparent 0–100 migration-priority scoring with reasons based on algorithm class, declared exposure, business criticality and confidentiality lifetime.
 
 ### Extended commands
@@ -173,7 +173,8 @@ QSS migration governance is implemented as a planning/approval ledger and can mi
 - Approval requires all six evidence categories: runtime use confirmed, protocol role confirmed, vendor/HSM compatibility, non-production test results, rollback plan and change ticket.
 - Two distinct authenticated identities are required: `security_architecture` and `business_owner`.
 - A role can decide only once; rejection/cancellation are terminal.
-- AEGIS audit mirroring failure raises an error and holds the workflow even though the QSS ledger event is already durable. Reconcile the ledger and AEGIS audit before retrying.
+- AEGIS audit mirroring failure raises an error and holds the workflow even though the QSS ledger event is already durable. Do not retry the original operation (the ledger event already exists); call `reconcile_audit_mirroring(ledger_path, audit_log=...)`, which mirrors only ledger events missing from the audit log (matched by `event_id`) and can be called repeatedly.
+- Evidence may be recorded across multiple calls; categories are merged. State validation and the ledger append run under one exclusive lock (a cross-process file lock on both POSIX and Windows), so the two-person rule cannot be raced. Approval evidence must still be completed before either approval is recorded.
 - The module accepts `authenticated_actor_id` from its caller. It does **not** authenticate users, establish RBAC, validate ticket existence, store evidence blobs, or execute a migration. Production API integration must derive actor IDs from AEGIS's authenticated identity/session, enforce role membership server-side, serialize case mutations, and use a protected secret manager for the HMAC key.
 
 Example integration (inside an authenticated AEGIS service handler):

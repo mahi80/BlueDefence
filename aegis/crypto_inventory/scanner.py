@@ -13,10 +13,10 @@ SKIP_NAMES = {"id_rsa", "id_ed25519", "known_hosts", "authorized_keys"}
 TEXT_SUFFIXES = {".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".kt", ".go", ".rs", ".c", ".h", ".cpp", ".cs", ".rb", ".php", ".yaml", ".yml", ".json", ".toml", ".ini", ".conf", ".cfg", ".properties", ".xml", ".tf", ".tfvars", ".md", ".sh"}
 
 ALGORITHMS = (
-    ("RSA", "public-key-encryption/signature", True, re.compile(r"\bRSA(?:[-_ ]?(?:2048|3072|4096|PSS|OAEP))?\b", re.I)),
-    ("ECDSA", "digital-signature", True, re.compile(r"\bECDSA\b|\bsecp(?:256r1|384r1|521r1)\b|\bprime256v1\b", re.I)),
-    ("ECDH", "key-agreement", True, re.compile(r"\bECDH\b|\bx25519\b|\bx448\b", re.I)),
-    ("DSA", "digital-signature", True, re.compile(r"(?<!ML-)(?<!SLH-)\bDSA\b", re.I)),
+    ("RSA", "public-key-encryption/signature", True, re.compile(r"(?<![A-Za-z0-9])RSA(?:[-_ ]?(?:2048|3072|4096|PSS|OAEP))?(?![A-Za-z0-9])", re.I)),
+    ("ECDSA", "digital-signature", True, re.compile(r"(?<![A-Za-z0-9])ECDSA(?![A-Za-z0-9])|\bsecp(?:256r1|384r1|521r1)\b|\bprime256v1\b", re.I)),
+    ("ECDH", "key-agreement", True, re.compile(r"(?<![A-Za-z0-9])ECDH(?:E)?(?![A-Za-z0-9])|\bx25519\b|\bx448\b", re.I)),
+    ("DSA", "digital-signature", True, re.compile(r"(?<!ML[-_])(?<!SLH[-_])(?<![A-Za-z0-9])DSA(?![A-Za-z0-9])", re.I)),
     ("DH", "key-agreement", True, re.compile(r"\b(?:Diffie[- ]Hellman|DHE|FFDHE)\b", re.I)),
     ("ML-KEM", "key-encapsulation", False, re.compile(r"\bML[-_ ]?KEM(?:[-_ ]?(?:512|768|1024))?\b", re.I)),
     ("ML-DSA", "digital-signature", False, re.compile(r"\bML[-_ ]?DSA(?:[-_ ]?(?:44|65|87))?\b", re.I)),
@@ -26,7 +26,10 @@ ALGORITHMS = (
 
 def _iter_files(root: Path):
     for path in sorted(root.rglob("*")):
-        if not path.is_file() or any(part in SKIP_DIRS for part in path.parts):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(root)
+        if any(part in SKIP_DIRS for part in relative.parts):
             continue
         if path.name in SKIP_NAMES or path.is_symlink() or path.stat().st_size > MAX_FILE_BYTES:
             continue

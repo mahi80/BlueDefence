@@ -27,7 +27,8 @@ def load_asset_register(raw: Any) -> dict[str, dict[str, Any]]:
             if not isinstance(value, str) or value.lower() not in values:
                 raise ValueError(f"{bom_ref}: unsupported {field} value {value!r}")
             item[field] = value.lower()
-        for field in ("application_id", "application_name", "business_owner", "technical_owner"):
+        for field in ("application_id", "application_name", "business_owner", "technical_owner",
+                      "vendor", "hsm", "pqc_support", "crypto_agility"):
             value = item.get(field)
             if value is not None and (not isinstance(value, str) or len(value) > 200):
                 raise ValueError(f"{bom_ref}: {field} must be a string of at most 200 characters")

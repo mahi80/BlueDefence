@@ -43,3 +43,12 @@ def test_registry_rejects_invalid_controlled_values():
         assert "exposure" in str(exc)
     else:
         raise AssertionError("expected invalid exposure to be rejected")
+
+def test_registry_rejects_untyped_dependency_fields():
+    for field, value in (("vendor", 123), ("hsm", {"name": "HSM"}), ("pqc_support", ["yes"]), ("crypto_agility", "x" * 201)):
+        try:
+            load_asset_register({"c1": {field: value}})
+        except ValueError as exc:
+            assert field in str(exc)
+        else:
+            raise AssertionError(f"expected invalid {field} to be rejected")
