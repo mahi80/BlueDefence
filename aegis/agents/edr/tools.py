@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import itertools
+import math
 import re
 from dataclasses import dataclass
 
@@ -608,6 +609,192 @@ def ssh_key_added(fingerprint: str | None, uid: str | None = None,
     )
 
 
+# ---- Ransomware precursors ----------------------------------------------
+
+# The endpoint corpus (`aegis/dataset/importers/endpoint.py::ransomware_rate`) teaches six precursor signals — a
+# canary trip, shadow-copy deletion, the rename-rate/entropy bar, SMB spread, failing backups, an unsigned writer —
+# but the EDR toolkit scored one of them, and only as a `vssadmin delete shadows` substring inside
+# `parent_process_tree`. Every other way a precursor arrives (a `wbadmin` / `bcdedit` / `Win32_ShadowCopy` verb, a
+# `file_activity_burst` row) came back all-low, and the round 4 S4-8 pre-filter dropped it before the specialist
+# saw it. Same bars as the corpus, so the detector and the training data cannot drift apart.
+# Evidence only: this returns a weight and the signals that produced it. It issues no action, calls no connector,
+# writes no IOC, and never demotes another tool's finding.
+
+#: mass-encryption bars, matched to the corpus rows (`>=800/min at entropy >=7.6` is its "strong", `>=50` its "weak")
+_RW_STRONG_RENAMES, _RW_STRONG_ENTROPY = 800, 7.6
+_RW_WEAK_RENAMES, _RW_WEAK_ENTROPY, _RW_EXT_RATIO = 50, 6.5, 0.6
+_RW_SPREAD_HOSTS = 5
+_RW_FIELDS = ("cmdline", "canary_file_modified", "canary_files_touched", "shadow_copies_deleted",
+             "files_renamed_per_min", "avg_write_entropy", "extension_changed_ratio",
+             "smb_hosts_written_10m", "backup_job_failures_1h", "process_signed", "context")
+
+# (category, technique, label, pattern) — one bounded scan each, no nested quantifiers: a command line is
+# attacker-controlled, so nothing here may backtrack quadratically over it.
+_RECOVERY_VERBS = (
+    ("recovery", "T1490", "vssadmin shadow copies deleted",
+     r"vssadmin[^|&;]{0,80}?\bdelete\b[^|&;]{0,40}?\b(?:shadows?|shadowstorage)\b"),
+    ("recovery", "T1490", "wmic shadowcopy delete",
+     r"wmic[^|&;]{0,80}?\bshadowcopy\b[^|&;]{0,40}?\bdelete\b"),
+    ("recovery", "T1490", "Win32_ShadowCopy deleted",
+     r"win32_shadowcopy[^|&;]{0,120}?(?:\.delete\b|delete\(\)|\bremove\b)"),
+    ("recovery", "T1490", "wbadmin backups deleted or disabled",
+     r"wbadmin[^|&;]{0,80}?\b(?:delete|disable)\b[^|&;]{0,60}?\b(?:systemstatebackup\w*|backups?|catalog|target)\b"),
+    ("recovery", "T1490", "boot recovery disabled (bcdedit)",
+     r"bcdedit[^|&;]{0,120}?\b(?:recoveryenabled|recoverysuccessoptions|bootstatuspolicy)\b[^|&;]{0,40}?\b(?:no|ignoreallfailures)\b"),
+    ("recovery", "T1490", "shadow copy device removed",
+     r"(?:\bdel\b|\berase\b|\brd\b|\brmdir\b|remove-item|\brm\b)[^|&;]{0,80}?globalroot[\\/]+device[\\/]+harddiskvolumeshadowcopy"),
+)
+_ANTI_FORENSIC_VERBS = (
+    ("anti_forensics", "T1070.001", "event logs cleared (wevtutil)",
+     r"wevtutil[^|&;]{0,40}?\b(?:cl\b|clear-log|set-log)"),
+    ("destruction", "T1485", "free space wiped (cipher /w)", r"\bcipher\b[^|&;]{0,40}?/w\b"),
+    ("destruction", "T1485", "volume cleaned / zeroed",
+     r"(?:diskpart[^|&;]{0,80}?\bclean\b|fsutil\s+file\s+setzero)"),
+    ("destruction", "T1485", "file overwritten with random or zeros",
+     r"\bdd\s+[^|&;]{0,80}?if=/dev/(?:zero|urandom|random)\b|\bsdelete\b|\bshred\b"),
+)
+_PRECURSOR_CMDS = tuple((cat, tech, lbl, re.compile(rx, re.IGNORECASE))
+                        for cat, tech, lbl, rx in _RECOVERY_VERBS + _ANTI_FORENSIC_VERBS)
+#: categories whose own strong signal is enough to call the row a precursor; a tripwire is never explained away
+_RW_CONFIRMED = frozenset({"canary", "recovery", "rate"})
+
+
+def _num(v: object) -> float | None:
+    """Telemetry reaches us as ints, floats, numeric strings or None; a string that is not a number is no signal,
+    and NaN/inf must not propagate into a comparison that would make every row look encrypted."""
+    try:
+        f = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _flag(v: object) -> bool:
+    """A JSON feed sends ``"false"`` and ``"0"``; ``bool("false")`` is True, which would report a canary trip that
+    never happened."""
+    if isinstance(v, str):
+        return v.strip().lower() not in ("", "0", "false", "no", "off", "none", "null")
+    return bool(v)
+
+
+def recovery_destruction_signals(cmdline: str | None) -> list[dict]:
+    """Which recovery-destruction / anti-forensics verbs one command line carries (T1490 / T1485 / T1070.001).
+    Returns ``[{signal, category, technique, tier, match}]``; the matched text is capped and the scan is bounded."""
+    cmd = str(cmdline or "")[:_CMD_CAP]
+    if not cmd.strip():
+        return []
+    out = []
+    for cat, tech, label, rx in _PRECURSOR_CMDS:
+        m = rx.search(cmd)
+        if m:
+            out.append({"signal": label, "category": cat, "technique": tech,
+                        "tier": "strong" if cat == "recovery" else "moderate", "match": m.group(0)[:80]})
+    return out
+
+
+def _backup_explanations(alert: dict) -> set[str]:
+    """What the host can account for (the corpus's ``neutral`` contexts): a backup job inside its window explains the
+    write rate and the share spread, an approved archive job explains the rate. A canary trip, shadow deletion or log
+    wiping is never explained — the same policy the corpus states for tripwires."""
+    ctx = alert.get("context")
+    if not isinstance(ctx, dict):
+        return set()
+    explained: set[str] = set()
+    job = ctx.get("scheduled_backup_job")
+    if _flag(job) and not (isinstance(job, dict) and _num(job.get("window_active")) == 0):
+        explained |= {"rate", "spread"}
+    if _flag(ctx.get("approved_archive_job")):
+        explained.add("rate")
+    return explained
+
+
+def ransomware_precursor(alert: dict | None) -> ToolResult:
+    """Ransomware impact precursors on one host (T1486 / T1490 / T1485 / T1021.002 / T1070.001).
+
+    Reads the recovery-destruction verbs out of ``cmdline`` plus the file-activity telemetry the endpoint EDR ships
+    (rename rate, write entropy, extension churn, canary trip, share spread, backup failures, signer state). Weight
+    ladder: **high** when a tripwire, a recovery verb or the mass-encryption rate bar fires unexplained, when two
+    anti-forensic/destruction verbs land together, or when the share spread comes with any second signal; **medium**
+    for one anti-forensic verb (administrators do clear logs), a spread with nothing else, or two weaker precursors;
+    **low** otherwise — and the signals still travel with the result so a human sees what was considered. A finding
+    explained by a backup/archive job is dropped from the count, never from the evidence.
+    """
+    a = alert if isinstance(alert, dict) else {}
+    signals = recovery_destruction_signals(a.get("cmdline"))
+
+    canary = a.get("canary_files_touched")
+    if _flag(a.get("canary_file_modified")) or (isinstance(canary, (list, tuple, set)) and canary):
+        # backup agents read canaries; nothing legitimate ever writes one, so this stands on its own
+        signals.append({"signal": "canary file modified", "category": "canary", "technique": "T1486", "tier": "strong"})
+    if _flag(a.get("shadow_copies_deleted")):
+        # the corpus sends a bool, a vendor feed sends a count: either way the shadow copies are gone
+        signals.append({"signal": "shadow copies deleted", "category": "recovery", "technique": "T1490", "tier": "strong"})
+
+    renames = _num(a.get("files_renamed_per_min"))
+    entropy = _num(a.get("avg_write_entropy"))
+    ext_ratio = _num(a.get("extension_changed_ratio"))
+    if renames is not None and entropy is not None and renames >= _RW_STRONG_RENAMES and entropy >= _RW_STRONG_ENTROPY:
+        signals.append({"signal": f"{int(renames)} renames/min at write entropy {entropy}", "category": "rate",
+                        "technique": "T1486", "tier": "strong"})
+    elif (renames is not None and renames >= _RW_WEAK_RENAMES
+          and ((entropy is not None and entropy >= _RW_WEAK_ENTROPY)
+               or (ext_ratio is not None and ext_ratio >= _RW_EXT_RATIO))):
+        parts = [f"{int(renames)} renames/min"]
+        if entropy is not None:
+            parts.append(f"entropy {entropy}")
+        if ext_ratio is not None:
+            parts.append(f"extension change ratio {ext_ratio}")
+        signals.append({"signal": ", ".join(parts), "category": "rate", "technique": "T1486", "tier": "weak"})
+
+    smb = _num(a.get("smb_hosts_written_10m"))
+    if smb is not None and smb >= _RW_SPREAD_HOSTS:
+        signals.append({"signal": f"writes to {int(smb)} SMB hosts in 10 min", "category": "spread",
+                        "technique": "T1021.002", "tier": "strong"})
+    elif smb is not None and smb >= 1:
+        signals.append({"signal": "writes to one network share", "category": "spread", "technique": "T1021.002",
+                        "tier": "weak"})
+
+    backup_fails = _num(a.get("backup_job_failures_1h"))
+    if backup_fails is not None and backup_fails >= 1:
+        signals.append({"signal": f"{int(backup_fails)} backup job failures in the hour", "category": "backup",
+                        "technique": "T1490", "tier": "weak"})
+
+    if "process_signed" in a and not _flag(a.get("process_signed")) and renames is not None and renames >= _RW_WEAK_RENAMES:
+        signals.append({"signal": "writer process unsigned", "category": "signer", "technique": "T1486", "tier": "weak"})
+
+    explained = _backup_explanations(a)
+    live = [s for s in signals if s["category"] not in explained]
+    tiers = [s["tier"] for s in live]
+    cats = {s["category"] for s in live}
+    strong = cats & {s["category"] for s in live if s["tier"] == "strong"}
+    moderate, weak = tiers.count("moderate"), tiers.count("weak")
+
+    if strong & _RW_CONFIRMED:
+        weight = "high"
+    elif moderate >= 2:
+        weight = "high"
+    elif "spread" in strong and len(cats) >= 2:
+        weight = "high"
+    elif moderate >= 1 or "spread" in strong or weak >= 2:
+        weight = "medium"
+    else:
+        weight = "low"
+
+    if not any(k in a for k in _RW_FIELDS) and not signals:
+        return ToolResult(name="ransomware_precursor", data={"verdict": "no_data"}, weight="low")
+    return ToolResult(
+        name="ransomware_precursor",
+        data={
+            "signals": signals, "n": len(signals), "n_unexplained": len(live),
+            "categories": sorted(cats), "explained_by": sorted(explained),
+            "techniques": sorted({s["technique"] for s in live}),
+            "confirmed_tripwire": bool(strong & {"canary", "recovery"}),
+            "precursor": weight != "low",
+        },
+        weight=weight,
+    )
+
+
 def run_all_tools(alert: dict) -> list[ToolResult]:
     hc = alert.get("host_class")  # per-host-class baseline / allowlist; None -> safe default
     return [
@@ -632,4 +819,5 @@ def run_all_tools(alert: dict) -> list[ToolResult]:
                   HOST_BASELINES.tcc_allowlist(hc), authority=alert.get("tcc_authority")), "tcc_grant", ToolResult),
         isolated(lambda: ssh_key_added(alert.get("ssh_key_fingerprint"), alert.get("ssh_key_uid"),
                       HOST_BASELINES.ssh_keys(hc)), "ssh_key_added", ToolResult),
+        isolated(lambda: ransomware_precursor(alert), "ransomware_precursor", ToolResult),
     ]
