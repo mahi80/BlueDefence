@@ -81,7 +81,7 @@ def main() -> int:
     print(f"[demo] Orchestrator ready  (LLM backend: {primary.name} / {primary.model})")
 
     # 4. Consume from Splunk
-    cfg = SplunkConfig(base_url=splunk.url, token="mock-bearer-demo", verify_tls=False)
+    cfg = SplunkConfig(base_url=splunk.url, token="mock-bearer-demo", verify_tls=False, allow_insecure_tls=True)
     consumer = SplunkConsumer(cfg)
 
     print("\n[demo] Consuming alerts from Splunk REST export endpoint...\n")

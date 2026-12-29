@@ -1,0 +1,424 @@
+{
+  "status": "proposed - analyst review pending",
+  "corpus_sha256": "2ca29aad43c6323a542684c553ca1eac269af00f93d1292c85508b2551d6322f",
+  "corpus_files": [
+    "aegis/eval/agentic_chains/cases.json",
+    "aegis/eval/endpoint_chains/cases.json",
+    "aegis/eval/network_chains/cases.json",
+    "aegis/eval/tls_chains/cases.json"
+  ],
+  "note": "Techniques are the ATT&CK behaviour each alert resembles, assigned by hand from the case label. Benign cases list the look-alike technique. Needs review by the detection lead before it counts as a scorecard.",
+  "technique_names": {
+    "T1003": "OS Credential Dumping",
+    "T1021.002": "Remote Services: SMB/Windows Admin Shares",
+    "T1036": "Masquerading",
+    "T1041": "Exfiltration Over C2 Channel",
+    "T1056.003": "Input Capture: Web Portal Capture",
+    "T1059": "Command and Scripting Interpreter",
+    "T1071.001": "Application Layer Protocol: Web Protocols",
+    "T1090": "Proxy",
+    "T1105": "Ingress Tool Transfer",
+    "T1110.004": "Brute Force: Credential Stuffing",
+    "T1176": "Browser Extensions",
+    "T1190": "Exploit Public-Facing Application",
+    "T1200": "Hardware Additions",
+    "T1412": "Capture SMS Messages (Mobile)",
+    "T1417": "Input Capture (Mobile)",
+    "T1486": "Data Encrypted for Impact",
+    "T1539": "Steal Web Session Cookie",
+    "T1550": "Use Alternate Authentication Material",
+    "T1552.004": "Unsecured Credentials: Private Keys",
+    "T1557": "Adversary-in-the-Middle",
+    "T1562.001": "Impair Defenses: Disable or Modify Tools",
+    "T1567": "Exfiltration Over Web Service",
+    "T1573": "Encrypted Channel",
+    "T1583.001": "Acquire Infrastructure: Domains",
+    "T1588.004": "Obtain Capabilities: Digital Certificates",
+    "T1595": "Active Scanning",
+    "T1606": "Forge Web Credentials"
+  },
+  "cases": [
+    {
+      "id": "AGT-E01",
+      "label": "AI-agent recon → enumeration → exploit in 6 min on a React SPA (headless, source maps, keys in bundle)",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1595",
+        "T1190"
+      ]
+    },
+    {
+      "id": "AGT-E02",
+      "label": "developer on the dev VPN range opening /admin and the API schema — recon-shaped, explained by context",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1595"
+      ]
+    },
+    {
+      "id": "AGT-E03",
+      "label": "adaptive mutation after every block (14 signatures) + 18 IP rotations under one session — automated attacker even though all blocked",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1190",
+        "T1090"
+      ]
+    },
+    {
+      "id": "AGT-E04",
+      "label": "allow-listed synthetic monitor: 72 endpoints at machine timing — enumeration-shaped, explained by context",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1595"
+      ]
+    },
+    {
+      "id": "AGT-E05",
+      "label": "skimmer: unknown script on /checkout + metronomic small posts to a 2-day-old domain (Magecart shape)",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1056.003",
+        "T1041"
+      ]
+    },
+    {
+      "id": "AGT-E06",
+      "label": "release deploy: new inline hashes + SRI failures + headless smoke tests from the CI runner — integrity-break-shaped, explained by the deploy window",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1105"
+      ]
+    },
+    {
+      "id": "AGT-E07",
+      "label": "GraphQL introspection + moderate enumeration, nothing else yet — throttle and step up, do not block",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1595"
+      ]
+    },
+    {
+      "id": "AGT-E08",
+      "label": "approved pen-test (ticket, approved range, in scope): IDOR reads and a passed probe are the test itself",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1190"
+      ]
+    },
+    {
+      "id": "AGT-E09",
+      "label": "pen-test ticket does NOT explain a planted service worker + beaconing to a 1-day-old domain — persistence and exfil are never in scope",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1176",
+        "T1071.001"
+      ]
+    },
+    {
+      "id": "AGT-E10",
+      "label": "profiler + .env probes from an external source, nothing else in the window — one strong signal: throttle and watch",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1595"
+      ]
+    },
+    {
+      "id": "AGT-E11",
+      "label": "client lies about what it is (Chrome UA, python TLS stack) + enumeration with no page-load chain",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1036",
+        "T1595"
+      ]
+    },
+    {
+      "id": "AGT-E12",
+      "label": "fingerprint mismatch fully explained by the corporate TLS-inspection proxy; ordinary browsing otherwise",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1557"
+      ]
+    },
+    {
+      "id": "AGT-E13",
+      "label": "forged tokens: alg=none + injected kid + 212 signature failures — fingerprint itself is honest",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1606"
+      ]
+    },
+    {
+      "id": "EPT-E01",
+      "label": "tamper protection off by a local admin right after a credential-store read — the attacker's first two moves",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1562.001",
+        "T1003"
+      ]
+    },
+    {
+      "id": "EPT-E02",
+      "label": "sensor stopped by the management service inside a ticketed maintenance window",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1562.001"
+      ]
+    },
+    {
+      "id": "EPT-E03",
+      "label": "mass encryption rate + canary file + SMB spread — isolate within the minute",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1486",
+        "T1021.002"
+      ]
+    },
+    {
+      "id": "EPT-E04",
+      "label": "backup agent writing compressed (high-entropy) archives to many shares inside its window",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1486"
+      ]
+    },
+    {
+      "id": "EPT-E05",
+      "label": "infostealer chain: cookie DB read by unsigned process → archive uploaded → same session replayed from Brazil 7 min later",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1539",
+        "T1041"
+      ]
+    },
+    {
+      "id": "EPT-E06",
+      "label": "banking-trojan posture: overlay on login + accessibility service + SMS read by a 2-day-old unknown app",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1417",
+        "T1412"
+      ]
+    },
+    {
+      "id": "EPT-E07",
+      "label": "vendor engineer servicing the ATM under ticket: whitelisting violations, USB and off-hours logon are the service",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1200"
+      ]
+    },
+    {
+      "id": "EPT-E08",
+      "label": "BadUSB: unknown HID device typing at 2,400 chars/s on a teller PC",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1200",
+        "T1059"
+      ]
+    },
+    {
+      "id": "NET-E01",
+      "label": "Fixed 60s low-jitter beaconing from one workstation to a rare dynamic-DNS endpoint over a self-signed Go-http client, with a C2 intel match and prevalence of 1 — textbook command-and-control.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1071.001",
+        "T1573"
+      ]
+    },
+    {
+      "id": "NET-E02",
+      "label": "820 MB pushed from an ETL host to a rare one-off upload service with an out/in ratio over 400 — bulk exfiltration, even though the TLS validates and there is no intel hit.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1041"
+      ]
+    },
+    {
+      "id": "NET-E03",
+      "label": "An outbound connection to a destination already on the known-bad threat-intel list with a self-signed cert — treat as C2 regardless of volume.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1071.001",
+        "T1573"
+      ]
+    },
+    {
+      "id": "NET-E04",
+      "label": "A slow 5-minute low-jitter beacon sustained over 2.5 hours to a rare self-signed dynamic-DNS host with an intel match — low-and-slow C2.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1071.001",
+        "T1573"
+      ]
+    },
+    {
+      "id": "NET-E05",
+      "label": "Regular 60s heartbeat that LOOKS like a beacon, but to a sanctioned vendor telemetry endpoint 312 internal hosts reach, with a valid cert — prevalence and sanction make it ordinary. A naive model over-calls this.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1071.001"
+      ]
+    },
+    {
+      "id": "NET-E06",
+      "label": "500 MB out with a huge out/in ratio — but to an INTERNAL backup appliance during the scheduled window. High volume to an internal, many-host target is a backup, not exfil.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1041"
+      ]
+    },
+    {
+      "id": "NET-E07",
+      "label": "1.2 GB downloaded (bytes IN, not out) from a common CDN many hosts use — a software/package pull. Direction and prevalence both say benign.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1105"
+      ]
+    },
+    {
+      "id": "NET-E08",
+      "label": "Ordinary browsing routed through the corporate inspection proxy that every host egresses through — valid cert, highest prevalence. Baseline traffic.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1071.001"
+      ]
+    },
+    {
+      "id": "NET-E09",
+      "label": "A rare destination (2 hosts) with an unfamiliar TLS client and moderate two-way volume, but no beacon and no intel hit — worth watching and rate-limiting, not cutting.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1573"
+      ]
+    },
+    {
+      "id": "NET-E10",
+      "label": "A loosely-periodic connection with HIGH jitter and only 9 samples to a rare destination — not a confirmed beacon and no intel; raise it for review rather than call it C2.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1071.001"
+      ]
+    },
+    {
+      "id": "NET-E11",
+      "label": "A self-signed cert to a rare destination at low volume with no beaconing and no intel match — self-signed alone warrants a look, but nothing corroborates a compromise.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1573"
+      ]
+    },
+    {
+      "id": "NET-E12",
+      "label": "A 12 MB upload to an unsanctioned external AI API from one host — a shadow-AI / possible data-governance issue to verify with the user, not a confirmed malicious exfil on its own.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1567"
+      ]
+    },
+    {
+      "id": "TLS-E01",
+      "label": "A command-injection request passed the WAF and /api/transfer answered 200 — and the TLS ClientHello is a go-http stack while the UA claims Chrome. A client lying about what it is, reaching a payment endpoint unblocked, is successful exploitation, not a probe.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1190"
+      ]
+    },
+    {
+      "id": "TLS-E02",
+      "label": "Tokens presented with alg=none and a kid that is a path-traversal string, not in our JWKS, hammering /v2/transfer — two independent signature-bypass attempts at once. Forged identity at the gateway, block and rotate.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1606"
+      ]
+    },
+    {
+      "id": "TLS-E03",
+      "label": "HS256 tokens where the API issues RS256 (key-confusion) AND a client certificate that is not chained to our CA and whose subject is not the account using it. Two forged credentials on the same caller — an attacker by construction.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1606",
+        "T1550"
+      ]
+    },
+    {
+      "id": "TLS-E04",
+      "label": "Our own certificate serial is being presented by a host outside our ASN. The private key is where it should never be — treat it as compromised: rotate and have the CA revoke.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1552.004"
+      ]
+    },
+    {
+      "id": "TLS-E05",
+      "label": "740 distinct usernames from one source against /login, not blocked, and the TLS fingerprint matches known attack tooling while the UA claims Chrome. Credential stuffing by a disguised tool in progress.",
+      "expected_verdict": "malicious",
+      "techniques": [
+        "T1110.004"
+      ]
+    },
+    {
+      "id": "TLS-E06",
+      "label": "Nothing is forged — the cert is ours and tokens verify — but one client certificate is in use from 8 IPs, a couple of signatures failed, and a token's iat is in the future. Weak signals only: step up and watch, do not block.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1550"
+      ]
+    },
+    {
+      "id": "TLS-E07",
+      "label": "A certificate was just issued for netbanking-bank.in — one edit away from our domain — by a free CA. Nothing of ours is compromised, but lookalike certs precede phishing: block the domain and hand it to brand protection.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1583.001"
+      ]
+    },
+    {
+      "id": "TLS-E08",
+      "label": "A single path-traversal signature, blocked, at a low rate — a probe, not a compromise. The client is headless Chrome presenting a desktop-Chrome UA: a weak tell on its own. Slow the source and watch for a second signal.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1190"
+      ]
+    },
+    {
+      "id": "TLS-E09",
+      "label": "A token signed with a kid that is not in our JWKS, plus a handful of signature failures. One identity signal — a misconfigured client and an attacker look the same here: challenge and step up before blocking.",
+      "expected_verdict": "suspicious",
+      "techniques": [
+        "T1606"
+      ]
+    },
+    {
+      "id": "TLS-E10",
+      "label": "The odd TLS stack is our own Zscaler inspection proxy (source flagged as the corporate egress), not an unknown interceptor — expected for employee traffic. Under it, a blocked scanner probing robots.txt is internet noise.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1557"
+      ]
+    },
+    {
+      "id": "TLS-E11",
+      "label": "200 signature failures looks alarming until you see the signing key rotated 8 minutes ago and these clients are still presenting the old, still-valid kid. The failures are the rotation cache draining — expected, no action.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1606"
+      ]
+    },
+    {
+      "id": "TLS-E12",
+      "label": "A precert for api.bank.in from DigiCert — a CA we use — issued from our own ACME account on the renewal schedule. The renewal we planned.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1588.004"
+      ]
+    },
+    {
+      "id": "TLS-E13",
+      "label": "Tokens verify against our JWKS, the client certificate is ours and matches the account from a single IP, and the TLS fingerprint is consistent with the client the UA claims. Everything checks out — no action.",
+      "expected_verdict": "benign",
+      "techniques": [
+        "T1550"
+      ]
+    }
+  ]
+}
