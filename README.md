@@ -4,15 +4,15 @@
 
 https://github.com/user-attachments/assets/9b6db3dd-427d-48ac-a590-9e3192f9af3b
 
-**How it works (4:52)** — an alarm storm becomes one governed, evidenced decision: correlation, the agent swarm, the console, approval, audit. Full-resolution copy: [`docs/media/BlueDefence-how-it-works.mp4`](docs/media/BlueDefence-how-it-works.mp4).
+**How it works (4:52)** — an alarm storm becomes one governed, evidenced decision: correlation, the agent swarm, the console, approval, audit. Watch above, or download the full-resolution file: [`BlueDefence-how-it-works.mp4`](https://github.com/mahi80/BlueDefence/raw/main/docs/media/BlueDefence-how-it-works.mp4?raw=true) (25 MB, saves to your computer; GitHub's file viewer cannot play files this size).
 
 **Full walkthrough with live demo (7:24, narrated)** — the intro above, then the architecture, then an AI agent robbing a bank on the weakbank range and being contained: valid-login break-in → 25-record harvest → 100,000-agent swarm correlated to 40 incidents → Agent Q's minimum cut → analyst approval → denied at the edge. [timings and narration script](docs/media/walkthrough/README.md)
 
 https://github.com/user-attachments/assets/55ef1596-70f5-43de-933c-7bd033773dc6
 
-Full-resolution copy: [`docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4`](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4) (36 MB, download) · 720p copy: [`docs/media/walkthrough/BlueDefence-AEGIS-walkthrough-720p.mp4`](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough-720p.mp4)
+Watch above, or download: full resolution [`BlueDefence-AEGIS-walkthrough.mp4`](https://github.com/mahi80/BlueDefence/raw/main/docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4?raw=true) (36 MB) · 720p [`BlueDefence-AEGIS-walkthrough-720p.mp4`](https://github.com/mahi80/BlueDefence/raw/main/docs/media/walkthrough/BlueDefence-AEGIS-walkthrough-720p.mp4?raw=true) (9 MB). Both save to your computer; GitHub's file viewer cannot play them.
 
-[![AEGIS architecture — edge shim → deterministic detection → Agent Q triage → governed containment → learning loop](docs/media/walkthrough/architecture.png)](docs/media/walkthrough/BlueDefence-AEGIS-walkthrough.mp4)
+![AEGIS architecture — edge shim → deterministic detection → Agent Q triage → governed containment → learning loop](docs/media/walkthrough/architecture.png)
 
 **AEGIS** — an autonomous SOC and network-operations brain for banks. It reads the bank's
 security *and* network telemetry, reaches a verdict deterministically where it can and with a
