@@ -16,14 +16,14 @@ hiding as silence.
 Two ways a source is watched:
   * **armed on first event** (default) — once a source has produced one event it is
     expected to keep producing; this is the "it was alive, now it's silent" detector.
-  * **expected from boot** (``AEGIS_FEED_EXPECT``) — armed before any event, so a feed
-    that never connects at all is caught too, after a boot grace period.
+  * **expected from boot** (``AEGIS_FEED_EXPECT``, default: every source in ``AEGIS_SOURCES``) — armed before
+    any event, so a feed that never connects at all is caught too, after a boot grace period.
 
 Env:
     AEGIS_FEED_WATCHDOG=1               enable (default off)
     AEGIS_FEED_SILENCE_SECONDS=900      default silence window before a feed is "silent"
     AEGIS_FEED_SILENCE_<SOURCE>=600     per-source override (SOURCE upper-cased, '-'→'_')
-    AEGIS_FEED_EXPECT=sentinel,cloudflare   arm these from boot (catch "never connected")
+    AEGIS_FEED_EXPECT=sentinel,cloudflare   arm these from boot (catch "never connected"); unset = all of AEGIS_SOURCES
     AEGIS_FEED_BOOT_GRACE_SECONDS=1800  grace before a boot-armed, never-seen source alarms
                                         (default = that source's silence window)
 
@@ -286,7 +286,13 @@ def feed_watchdog_from_env(*, clock: Callable[[], float] = time.time,
             boot_grace = float(env["AEGIS_FEED_BOOT_GRACE_SECONDS"])
         except (TypeError, ValueError):
             boot_grace = None
-    expect = [s.strip().lower() for s in env.get("AEGIS_FEED_EXPECT", "").split(",") if s.strip()]
+    # Unset AEGIS_FEED_EXPECT means "every configured source": a feed listed in AEGIS_SOURCES that never connects is
+    # a silent feed too. Set it to an empty string to opt out and rely on first-event arming only.
+    if "AEGIS_FEED_EXPECT" in env:
+        expect_raw = env["AEGIS_FEED_EXPECT"]
+    else:
+        expect_raw = env.get("AEGIS_SOURCES", "")
+    expect = [s.strip().lower() for s in expect_raw.split(",") if s.strip()]
     wd = FeedWatchdog(default_silence_s=default_s, per_source=_parse_per_source(env),
                       expect=expect, boot_grace_s=boot_grace, clock=clock, on_alert=on_alert)
     logger.info("[ingest:watchdog] on — default silence %.0fs, %d per-source override(s), expect-from-boot: %s",

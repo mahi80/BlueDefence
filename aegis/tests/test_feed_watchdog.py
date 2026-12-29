@@ -144,3 +144,23 @@ def test_metrics_gauge_set_on_silence():
     silent = [g for g in snap["gauges"]
               if g["name"] == "aegis_feed_silent" and g["labels"].get("source") == "zeek-ndr-unique-xyz"]
     assert silent and silent[0]["value"] == 1.0
+
+
+def test_configured_source_that_never_connects_is_expected_by_default():
+    clk = Clock()
+    wd = feed_watchdog_from_env(clock=clk, environ={
+        "AEGIS_FEED_WATCHDOG": "1", "AEGIS_SOURCES": "sentinel,waf,sample",
+        "AEGIS_FEED_SILENCE_SECONDS": "30", "AEGIS_FEED_BOOT_GRACE_SECONDS": "60",
+    })
+    assert {"sentinel", "waf"} <= wd._boot_armed
+    assert "sample" not in wd._boot_armed
+    clk.t += 61
+    wd.sweep()
+    assert {"sentinel", "waf"} <= wd._silent
+
+
+def test_explicit_empty_expect_opts_out_of_boot_arming():
+    wd = feed_watchdog_from_env(environ={
+        "AEGIS_FEED_WATCHDOG": "1", "AEGIS_SOURCES": "sentinel", "AEGIS_FEED_EXPECT": "",
+    })
+    assert wd._boot_armed == set()
