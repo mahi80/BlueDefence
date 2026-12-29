@@ -2,13 +2,14 @@ import { NextResponse } from "next/server";
 import { signSession, SESSION_COOKIE, SESSION_TTL, authMode, type Role } from "@/lib/auth";
 import { loadUsers, verifyOrBurn, lockedUntil, noteFailure, clearFailures, validUsername, usersFileState, demoAccount, ACCOUNT_MAX_FAILS } from "@/lib/users";
 import { sameOrigin } from "@/lib/origin";
+import { localAuthPermitted } from "@/lib/local-auth";
 
 // Local sign-in. Off when AEGIS_AUTH_MODE=oidc (production rides the bank IdP).
 // Accounts come from the users file (scrypt hashes, per-user role); with no file,
 // AEGIS_DEMO_USER + AEGIS_DEMO_PASSWORD (both required) / AEGIS_DEMO_ROLE keep the single demo account.
 export async function POST(req: Request) {
   if (!sameOrigin(req.headers)) return NextResponse.json({ error: "cross-site request refused" }, { status: 403 });
-  if (authMode() !== "local") {
+  if (authMode() !== "local" || !localAuthPermitted()) {
     return NextResponse.json({ error: "Local sign-in is off. Sign in with your organization." }, { status: 403 });
   }
   const { user, password } = await req.json().catch(() => ({ user: "", password: "" }));

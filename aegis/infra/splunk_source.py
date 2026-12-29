@@ -48,6 +48,7 @@ class SplunkConfig:
     password: Optional[str] = None
     verify_tls: bool = True
     ca_file: Optional[str] = None       # trust this CA bundle instead of turning verification off (bank internal PKI)
+    allow_insecure_tls: bool = False    # lab only: honour verify_tls=False. Never set in a bank install.
     request_timeout_s: float = 30.0
     max_retries: int = 5
     initial_backoff_s: float = 1.0
@@ -62,6 +63,7 @@ class SplunkConfig:
             password=os.environ.get("SPLUNK_PASSWORD"),
             verify_tls=os.environ.get("SPLUNK_VERIFY_TLS", "true").lower() != "false",
             ca_file=os.environ.get("SPLUNK_CA_FILE") or None,
+            allow_insecure_tls=os.environ.get("AEGIS_ALLOW_INSECURE_TLS", "").lower() in ("1", "true", "yes"),
         )
 
 
@@ -79,6 +81,13 @@ class SplunkConsumer:
 
     def __init__(self, config: Optional[SplunkConfig] = None):
         self._cfg = config or SplunkConfig.from_env()
+        if not self._cfg.verify_tls and not self._cfg.allow_insecure_tls:
+            # Certificate checks are not optional in a bank install. Turning them off hands the Splunk token
+            # to anyone on the path; it needs an explicit lab opt-in (AEGIS_ALLOW_INSECURE_TLS=1).
+            raise SplunkAuthError(
+                "Splunk TLS verification is disabled (SPLUNK_VERIFY_TLS=false) without AEGIS_ALLOW_INSECURE_TLS=1. "
+                "Use SPLUNK_CA_FILE for the bank's internal CA instead."
+            )
         self._state = _State()
         self._ssl_ctx = ssl.create_default_context(cafile=self._cfg.ca_file) if self._cfg.ca_file else ssl.create_default_context()
         if not self._cfg.verify_tls and not self._cfg.ca_file:
