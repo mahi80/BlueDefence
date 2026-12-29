@@ -51,6 +51,10 @@ def _summarize(r: tools.ToolResult) -> str:
                 f"from_server={r.data.get('from_server_process')}")
     if r.name == "ssh_key_added":
         return f"known={r.data.get('known')} uid={r.data.get('uid')}"
+    if r.name == "ransomware_precursor":
+        return (f"precursors={r.data.get('n', 0)} unexplained={r.data.get('n_unexplained', 0)} "
+                f"cats={r.data.get('categories')} tripwire={r.data.get('confirmed_tripwire')} "
+                f"explained={r.data.get('explained_by')}")
     return "tool_result"
 
 
